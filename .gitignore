@@ -1,0 +1,24 @@
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Pixi environment
+.pixi/
+
+# Python cache & build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+
+# Data cache (raw & local test databases)
+data/raw/
+*.duckdb
+*.duckdb.wal
+
+# OS / Editor artifacts
+.DS_Store
+.vscode/
+.idea/
