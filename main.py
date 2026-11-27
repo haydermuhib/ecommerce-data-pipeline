@@ -1,0 +1,95 @@
+"""Unified command-line interface for the e-commerce data pipeline.
+
+Orchestrates seeding, ingestion, transformation, and storage export
+operations across the data lifecycle.
+"""
+
+import argparse
+import logging
+import os
+import sys
+from typing import Sequence
+from dotenv import load_dotenv
+
+from src.seeding.catalog import fetch_catalog
+from src.seeding.simulator import simulate_order_stream
+from src.seeding.pusher import push_orders_dry_run, push_orders_live
+from src.ingestion.fetch_shopify import fetch_shopify_orders
+from src.transform.models import build_analytical_marts
+from src.export.r2_sync import upload_marts_to_r2
+
+logger = logging.getLogger(__name__)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Construct command-line argument parser with pipeline subcommands."""
+    parser = argparse.ArgumentParser(description="E-Commerce Analytics Pipeline CLI")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    seed_parser = subparsers.add_parser("seed", help="Generate and push synthetic orders")
+    seed_parser.add_argument("--orders", type=int, default=100, help="Number of orders to generate")
+    seed_parser.add_argument("--dry-run", action="store_true", help="Save locally without sending to API")
+    seed_parser.add_argument("--live", action="store_true", help="Push directly to live Shopify store")
+
+    subparsers.add_parser("ingest", help="Extract raw orders from Shopify API")
+    subparsers.add_parser("transform", help="Build DuckDB marts and export Parquet")
+    subparsers.add_parser("export", help="Upload Parquet marts to Cloudflare R2")
+    subparsers.add_parser("run-all", help="Execute complete pipeline: ingest -> transform -> export")
+
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Execute pipeline subcommands based on CLI arguments."""
+    load_dotenv()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    shop = os.getenv("SHOPIFY_SHOP_NAME", "")
+    token = os.getenv("SHOPIFY_ACCESS_TOKEN", "")
+    version = os.getenv("SHOPIFY_API_VERSION", "2024-07")
+
+    if args.command == "seed":
+        print(f"Fetching catalog from shop: {shop}...")
+        catalog = fetch_catalog(shop, token, version)
+        print(f"Found {len(catalog)} variants. Simulating order stream...")
+        orders = simulate_order_stream(catalog, target_orders=args.orders, seed=42)
+        if args.dry_run or not args.live:
+            count = push_orders_dry_run(orders)
+            print(f"Dry-run complete: {count} orders saved to data/raw/simulated_orders.json")
+        else:
+            print(f"Pushing {len(orders)} orders to live Shopify store...")
+            count = push_orders_live(orders, shop, token, version)
+            print(f"Live seed complete: {count} orders created in Shopify.")
+
+    elif args.command == "ingest":
+        print(f"Ingesting orders from {shop}...")
+        orders = fetch_shopify_orders(shop, token, version)
+        print(f"Ingestion complete: {len(orders)} orders saved to data/raw/shopify_orders.json")
+
+    elif args.command == "transform":
+        print("Transforming raw data into DuckDB dimensional marts...")
+        metrics = build_analytical_marts()
+        print(f"Transform complete: {metrics['total_orders']} orders processed into data/marts/")
+
+    elif args.command == "export":
+        print("Uploading Parquet marts to Cloudflare R2...")
+        uploaded = upload_marts_to_r2()
+        print(f"Export complete: Uploaded {len(uploaded)} files: {uploaded}")
+
+    elif args.command == "run-all":
+        print("Starting full pipeline run...")
+        orders = fetch_shopify_orders(shop, token, version)
+        print(f"Ingested {len(orders)} orders.")
+        metrics = build_analytical_marts()
+        print(f"Transformed {metrics['total_orders']} orders.")
+        uploaded = upload_marts_to_r2()
+        print(f"Uploaded {len(uploaded)} files to Cloudflare R2.")
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
