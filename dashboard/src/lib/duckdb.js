@@ -27,8 +27,8 @@ export async function initDuckDB() {
   const logger = new duckdb.ConsoleLogger();
   db = new duckdb.AsyncDuckDB(logger, worker);
   
-  const mainModuleUrl = new URL(bundle.mainModule, window.location.origin).href;
-  const pthreadUrl = bundle.pthreadWorker ? new URL(bundle.pthreadWorker, window.location.origin).href : null;
+  const mainModuleUrl = new URL(bundle.mainModule, window.location.href).href;
+  const pthreadUrl = bundle.pthreadWorker ? new URL(bundle.pthreadWorker, window.location.href).href : null;
   await db.instantiate(mainModuleUrl, pthreadUrl);
 
   // Register parquet marts in-memory from local assets
@@ -39,14 +39,18 @@ export async function initDuckDB() {
     'mart_commercial_overview.parquet',
   ];
 
+  const baseUrl = import.meta.env.BASE_URL.endsWith('/')
+    ? import.meta.env.BASE_URL
+    : `${import.meta.env.BASE_URL}/`;
+
   for (const file of files) {
     try {
-      const res = await fetch(`/data/${file}`);
+      const res = await fetch(`${baseUrl}data/${file}`);
       if (res.ok) {
         const buffer = await res.arrayBuffer();
         await db.registerFileBuffer(file, new Uint8Array(buffer));
       } else {
-        console.warn(`Fetch returned ${res.status} for /data/${file}`);
+        console.warn(`Fetch returned ${res.status} for ${baseUrl}data/${file}`);
       }
     } catch (err) {
       console.warn(`Could not load ${file}:`, err);

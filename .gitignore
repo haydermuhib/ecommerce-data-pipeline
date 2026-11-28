@@ -14,9 +14,12 @@ __pycache__/
 .ruff_cache/
 
 # Data cache (raw & local marts)
-data/
+/data/
 *.duckdb
 *.duckdb.wal
+
+# Retain static marts for frontend demo builds
+!dashboard/public/data/
 
 # Node / Frontend build artifacts
 node_modules/
