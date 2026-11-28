@@ -5,10 +5,11 @@ operations across the data lifecycle.
 """
 
 import argparse
+import json
 import logging
 import os
 import sys
-from typing import Sequence
+from typing import Any, Sequence
 from dotenv import load_dotenv
 
 from src.seeding.catalog import fetch_catalog
@@ -21,6 +22,12 @@ from src.export.r2_sync import upload_marts_to_r2
 logger = logging.getLogger(__name__)
 
 
+def load_simulated_orders(filepath: str = "data/raw/simulated_orders.json") -> list[dict[str, Any]]:
+    """Load cached simulated order payloads from local JSON."""
+    with open(filepath, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Construct command-line argument parser with pipeline subcommands."""
     parser = argparse.ArgumentParser(description="E-Commerce Analytics Pipeline CLI")
@@ -29,6 +36,7 @@ def build_parser() -> argparse.ArgumentParser:
     seed_parser = subparsers.add_parser("seed", help="Generate and push synthetic orders")
     seed_parser.add_argument("--orders", type=int, default=100, help="Number of orders to generate")
     seed_parser.add_argument("--daily", action="store_true", help="Generate a single-day order batch (3-8 orders)")
+    seed_parser.add_argument("--resume", action="store_true", help="Resume from data/raw/simulated_orders.json skipping existing orders in Shopify")
     seed_parser.add_argument("--dry-run", action="store_true", help="Save locally without sending to API")
     seed_parser.add_argument("--live", action="store_true", help="Push directly to live Shopify store")
 
@@ -56,14 +64,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     version = os.getenv("SHOPIFY_API_VERSION", "2024-07")
 
     if args.command == "seed":
-        print(f"Fetching catalog from shop: {shop}...")
-        catalog = fetch_catalog(shop, token, version)
-        if args.daily:
-            print(f"Found {len(catalog)} variants. Simulating daily order increment...")
-            orders = simulate_daily_orders(catalog, num_orders=args.orders if args.orders != 100 else None, seed=42)
+        if args.resume:
+            simulated_file = "data/raw/simulated_orders.json"
+            if not os.path.exists(simulated_file):
+                raise FileNotFoundError(f"{simulated_file} not found. Generate orders first.")
+            saved_orders = load_simulated_orders(simulated_file)
+            print(f"Checking existing live orders in {shop}...")
+            existing_orders = fetch_shopify_orders(shop, token, version)
+            offset = len(existing_orders)
+            print(f"Found {offset} orders already in Shopify. Resuming remaining {len(saved_orders) - offset} orders...")
+            orders = saved_orders[offset:]
         else:
-            print(f"Found {len(catalog)} variants. Simulating order stream...")
-            orders = simulate_order_stream(catalog, target_orders=args.orders, seed=42)
+            print(f"Fetching catalog from shop: {shop}...")
+            catalog = fetch_catalog(shop, token, version)
+            if args.daily:
+                print(f"Found {len(catalog)} variants. Simulating daily order increment...")
+                orders = simulate_daily_orders(catalog, num_orders=args.orders if args.orders != 100 else None, seed=42)
+            else:
+                print(f"Found {len(catalog)} variants. Simulating order stream...")
+                orders = simulate_order_stream(catalog, target_orders=args.orders, seed=42)
 
         if args.dry_run or not args.live:
             count = push_orders_dry_run(orders)

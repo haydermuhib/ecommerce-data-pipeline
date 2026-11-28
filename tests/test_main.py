@@ -1,6 +1,7 @@
+import json
 import sys
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, patch, mock_open
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -131,6 +132,27 @@ def test_main_seed_daily(mock_fetch_catalog, mock_simulate_daily, mock_dry_run, 
     mock_fetch_catalog.assert_called_once_with("test-shop", "shpat_123", "2024-07")
     mock_simulate_daily.assert_called_once_with(mock_catalog, num_orders=None, seed=42)
     mock_dry_run.assert_called_once_with(mock_orders)
+    mock_live.assert_not_called()
+
+
+@patch.dict("os.environ", {"SHOPIFY_SHOP_NAME": "test-shop", "SHOPIFY_ACCESS_TOKEN": "shpat_123", "SHOPIFY_API_VERSION": "2024-07"})
+@patch("main.push_orders_live")
+@patch("main.push_orders_dry_run")
+@patch("main.fetch_shopify_orders")
+@patch("main.load_simulated_orders")
+@patch("os.path.exists")
+def test_main_seed_resume(mock_exists, mock_load, mock_fetch_orders, mock_dry_run, mock_live):
+    mock_exists.return_value = True
+    mock_fetch_orders.return_value = [{"id": 1}, {"id": 2}]
+    saved = [{"id": i} for i in range(1, 6)]
+    mock_load.return_value = saved
+    mock_dry_run.return_value = 3
+
+    exit_code = main(["seed", "--resume"])
+
+    assert exit_code == 0
+    mock_fetch_orders.assert_called_once_with("test-shop", "shpat_123", "2024-07")
+    mock_dry_run.assert_called_once_with([{"id": 3}, {"id": 4}, {"id": 5}])
     mock_live.assert_not_called()
 
 
