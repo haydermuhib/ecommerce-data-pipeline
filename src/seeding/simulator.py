@@ -1,32 +1,25 @@
 import datetime
 from typing import Any
+from faker import Faker
 import numpy as np
 
-METRO_HUBS = [
-    {"city": "Chicago", "province": "Illinois", "country": "United States", "zip": "60601"},
-    {"city": "New York", "province": "New York", "country": "United States", "zip": "10001"},
-    {"city": "Austin", "province": "Texas", "country": "United States", "zip": "78701"},
-    {"city": "Seattle", "province": "Washington", "country": "United States", "zip": "98101"},
-    {"city": "Miami", "province": "Florida", "country": "United States", "zip": "33101"},
-    {"city": "Denver", "province": "Colorado", "country": "United States", "zip": "80201"},
-]
-
-FIRST_NAMES = [
-    "Alex", "Jordan", "Taylor", "Morgan", "Sam",
-    "Chris", "Pat", "Casey", "Riley", "Jamie",
-]
-
-LAST_NAMES = [
-    "Smith", "Johnson", "Williams", "Brown", "Jones",
-    "Miller", "Davis", "Wilson", "Taylor", "Clark",
+EMAIL_DOMAINS = [
+    "gmail.com",
+    "yahoo.com",
+    "outlook.com",
+    "icloud.com",
+    "proton.me",
+    "hotmail.com",
 ]
 
 
 def generate_customer_profiles(num_customers: int = 100, seed: int = 42) -> list[dict[str, Any]]:
     """
-    Generate synthetic customer profiles with demographic attributes and behavioral segments.
+    Generate synthetic customer profiles with realistic demographics and behavioral segments.
     """
     rng = np.random.default_rng(seed)
+    fake = Faker("en_US")
+    Faker.seed(seed)
     customers = []
 
     # Segment weights: 10% VIP, 30% Regular, 60% One-Time
@@ -37,11 +30,18 @@ def generate_customer_profiles(num_customers: int = 100, seed: int = 42) -> list
     )
 
     for i in range(num_customers):
-        fn = str(rng.choice(FIRST_NAMES))
-        ln = str(rng.choice(LAST_NAMES))
-        hub = rng.choice(METRO_HUBS)
+        fn = fake.first_name()
+        ln = fake.last_name()
+        domain = str(rng.choice(EMAIL_DOMAINS))
         cust_id = 1000 + i
-        email = f"{fn.lower()}.{ln.lower()}{cust_id}@example.com"
+        clean_fn = "".join(c for c in fn if c.isalnum()).lower()
+        clean_ln = "".join(c for c in ln if c.isalnum()).lower()
+        email = f"{clean_fn}.{clean_ln}{rng.integers(10, 999)}@{domain}"
+
+        street = fake.street_address()
+        city = fake.city()
+        state = fake.state()
+        postcode = fake.postcode()
 
         customers.append({
             "customer_id": cust_id,
@@ -52,11 +52,11 @@ def generate_customer_profiles(num_customers: int = 100, seed: int = 42) -> list
             "shipping_address": {
                 "first_name": fn,
                 "last_name": ln,
-                "address1": f"{rng.integers(100, 9999)} Main Street",
-                "city": hub["city"],
-                "province": hub["province"],
-                "country": hub["country"],
-                "zip": hub["zip"],
+                "address1": street,
+                "city": city,
+                "province": state,
+                "country": "United States",
+                "zip": postcode,
             },
         })
     return customers
@@ -97,7 +97,6 @@ def simulate_order_stream(
     start_date = now - datetime.timedelta(days=days_history)
 
     orders = []
-    order_counter = 1
 
     # Assign order frequencies based on segment
     for cust in customers:
@@ -149,6 +148,7 @@ def simulate_order_stream(
 
             order_payload = {
                 "order": {
+                    "email": cust["email"],
                     "created_at": current_order_date.isoformat(),
                     "processed_at": current_order_date.isoformat(),
                     "financial_status": financial_status,
@@ -173,7 +173,6 @@ def simulate_order_stream(
                 }
             }
             orders.append(order_payload)
-            order_counter += 1
 
             # Next repurchase interval: exponential distribution
             # VIP customers demonstrate higher purchase velocity (scale=14.0d vs 28.0d)

@@ -5,6 +5,21 @@ from typing import Any
 import duckdb
 
 
+PSEUDONYM_FIRST_NAMES = [
+    "James", "Emma", "Liam", "Olivia", "Noah", "Ava", "William", "Sophia",
+    "Lucas", "Mia", "Benjamin", "Amelia", "Henry", "Harper", "Alexander",
+    "Evelyn", "Daniel", "Chloe", "Matthew", "Grace",
+]
+
+PSEUDONYM_LAST_NAMES = [
+    "Smith", "Johnson", "Williams", "Brown", "Jones", "Miller", "Davis",
+    "Wilson", "Anderson", "Taylor", "Thomas", "Moore", "Jackson", "Martin",
+    "Lee", "Harris", "Clark", "Lewis", "Robinson", "Walker",
+]
+
+PSEUDONYM_DOMAINS = ["gmail.com", "outlook.com", "yahoo.com", "icloud.com"]
+
+
 def build_analytical_marts(
     raw_json_path: str = "data/raw/shopify_orders.json",
     output_dir: str = "data/marts",
@@ -22,25 +37,62 @@ def build_analytical_marts(
     con = duckdb.connect(database=":memory:")
 
     try:
-        # 1. Staging table using DuckDB JSON reader with explicit schema
+        # Register deterministic pseudonym lookup table for masked PII
+        con.execute(f"""
+            CREATE OR REPLACE TEMPORARY TABLE name_lookup AS 
+            SELECT 
+                {PSEUDONYM_FIRST_NAMES} AS first_names,
+                {PSEUDONYM_LAST_NAMES} AS last_names,
+                {PSEUDONYM_DOMAINS} AS domains;
+        """)
+
+        # 1. Staging table using DuckDB JSON reader with explicit schema and transaction timestamps
         con.execute(f"""
             CREATE OR REPLACE TABLE stg_orders AS
-            SELECT
-                id AS order_id,
-                CAST(created_at AS TIMESTAMPTZ) AS order_timestamp,
-                strftime(CAST(created_at AS TIMESTAMPTZ), '%Y-%m') AS order_month,
-                CAST(total_price AS DOUBLE) AS total_amount,
-                financial_status,
-                CAST(json_extract(customer, '$.id') AS BIGINT) AS customer_id,
-                COALESCE(
-                    json_extract_string(customer, '$.email'),
-                    'customer_' || CAST(json_extract(customer, '$.id') AS VARCHAR) || '@example.com'
-                ) AS customer_email
-            FROM read_json(
-                '{raw_json_path}',
-                columns={{'id': 'BIGINT', 'created_at': 'VARCHAR', 'total_price': 'VARCHAR', 'financial_status': 'VARCHAR', 'customer': 'JSON'}}
+            WITH raw_orders AS (
+                SELECT
+                    id AS order_id,
+                    CAST(COALESCE(processed_at, created_at) AS TIMESTAMPTZ) AS order_timestamp,
+                    strftime(CAST(COALESCE(processed_at, created_at) AS TIMESTAMPTZ), '%Y-%m') AS order_month,
+                    CAST(total_price AS DOUBLE) AS total_amount,
+                    financial_status,
+                    CAST(json_extract(customer, '$.id') AS BIGINT) AS customer_id,
+                    COALESCE(
+                        email,
+                        json_extract_string(customer, '$.email')
+                    ) AS raw_email
+                FROM read_json(
+                    '{raw_json_path}',
+                    columns={{
+                        'id': 'BIGINT',
+                        'created_at': 'VARCHAR',
+                        'processed_at': 'VARCHAR',
+                        'total_price': 'VARCHAR',
+                        'financial_status': 'VARCHAR',
+                        'email': 'VARCHAR',
+                        'customer': 'JSON'
+                    }}
+                )
+                WHERE id IS NOT NULL
             )
-            WHERE id IS NOT NULL;
+            SELECT
+                o.order_id,
+                o.order_timestamp,
+                o.order_month,
+                o.total_amount,
+                o.financial_status,
+                o.customer_id,
+                CASE 
+                    WHEN o.raw_email IS NOT NULL AND length(trim(o.raw_email)) > 0 THEN o.raw_email
+                    WHEN o.customer_id IS NOT NULL THEN
+                        lower(list_element(n.first_names, CAST(1 + abs(hash(o.customer_id)) % len(n.first_names) AS BIGINT))) || '.' ||
+                        lower(list_element(n.last_names, CAST(1 + abs(hash(o.customer_id) // 100) % len(n.last_names) AS BIGINT))) ||
+                        (10 + abs(hash(o.customer_id) // 10000) % 90)::VARCHAR || '@' ||
+                        list_element(n.domains, CAST(1 + abs(hash(o.customer_id) // 1000) % len(n.domains) AS BIGINT))
+                    ELSE 'guest.' || (1000 + abs(hash(o.order_id)) % 9000)::VARCHAR || '@gmail.com'
+                END AS customer_email
+            FROM raw_orders o
+            CROSS JOIN name_lookup n;
         """)
 
         # 2. Fact table: fct_orders
