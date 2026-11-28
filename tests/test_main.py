@@ -33,6 +33,15 @@ def test_cli_parser_commands():
 
     args_all = parser.parse_args(["run-all"])
     assert args_all.command == "run-all"
+    assert args_all.seed_daily is False
+
+    args_seed_daily = parser.parse_args(["seed", "--daily", "--live"])
+    assert args_seed_daily.daily is True
+    assert args_seed_daily.live is True
+
+    args_run_all_daily = parser.parse_args(["run-all", "--seed-daily", "--live"])
+    assert args_run_all_daily.seed_daily is True
+    assert args_run_all_daily.live is True
 
 
 def test_cli_parser_invalid_command():
@@ -100,6 +109,27 @@ def test_main_seed_default_is_dry_run(mock_fetch_catalog, mock_simulate, mock_dr
     assert exit_code == 0
     mock_fetch_catalog.assert_called_once_with("test-shop", "shpat_123", "2024-07")
     mock_simulate.assert_called_once_with(mock_catalog, target_orders=100, seed=42)
+    mock_dry_run.assert_called_once_with(mock_orders)
+    mock_live.assert_not_called()
+
+
+@patch.dict("os.environ", {"SHOPIFY_SHOP_NAME": "test-shop", "SHOPIFY_ACCESS_TOKEN": "shpat_123", "SHOPIFY_API_VERSION": "2024-07"})
+@patch("main.push_orders_live")
+@patch("main.push_orders_dry_run")
+@patch("main.simulate_daily_orders")
+@patch("main.fetch_catalog")
+def test_main_seed_daily(mock_fetch_catalog, mock_simulate_daily, mock_dry_run, mock_live):
+    mock_catalog = [{"variant_id": 4, "price": 19.99}]
+    mock_orders = [{"id": 401, "total_price": "19.99"}]
+    mock_fetch_catalog.return_value = mock_catalog
+    mock_simulate_daily.return_value = mock_orders
+    mock_dry_run.return_value = 1
+
+    exit_code = main(["seed", "--daily"])
+
+    assert exit_code == 0
+    mock_fetch_catalog.assert_called_once_with("test-shop", "shpat_123", "2024-07")
+    mock_simulate_daily.assert_called_once_with(mock_catalog, num_orders=None, seed=42)
     mock_dry_run.assert_called_once_with(mock_orders)
     mock_live.assert_not_called()
 

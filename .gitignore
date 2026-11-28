@@ -18,6 +18,13 @@ data/
 *.duckdb
 *.duckdb.wal
 
+# Node / Frontend build artifacts
+node_modules/
+dist/
+.svelte-kit/
+dashboard/node_modules/
+dashboard/dist/
+
 # OS / Editor artifacts
 .DS_Store
 .vscode/

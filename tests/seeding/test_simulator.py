@@ -6,7 +6,7 @@ import pytest
 # Ensure project root is in sys.path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from src.seeding.simulator import generate_customer_profiles, simulate_order_stream
+from src.seeding.simulator import generate_customer_profiles, simulate_order_stream, simulate_daily_orders
 
 
 @pytest.fixture
@@ -94,3 +94,23 @@ def test_simulate_order_stream_empty_variants():
         seed=42,
     )
     assert orders == []
+
+
+def test_simulate_daily_orders_generates_bounded_orders(sample_variants):
+    orders = simulate_daily_orders(sample_variants, num_orders=5, seed=42)
+    assert len(orders) == 5
+    for o in orders:
+        payload = o["order"]
+        assert "line_items" in payload
+        assert "customer" in payload
+        assert "transactions" in payload
+        assert payload["tags"] == "daily_increment"
+
+
+def test_simulate_daily_orders_poisson_fallback(sample_variants):
+    orders = simulate_daily_orders(sample_variants, num_orders=None, seed=42)
+    assert 1 <= len(orders) <= 8
+
+
+def test_simulate_daily_orders_empty_variants():
+    assert simulate_daily_orders([]) == []

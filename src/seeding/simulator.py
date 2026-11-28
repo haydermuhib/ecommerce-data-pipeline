@@ -183,3 +183,119 @@ def simulate_order_stream(
     # Sort orders chronologically
     orders.sort(key=lambda o: o["order"]["created_at"])
     return orders
+
+
+def simulate_daily_orders(
+    variants: list[dict[str, Any]],
+    num_orders: int | None = None,
+    seed: int | None = None,
+    reference_now: datetime.datetime | None = None,
+) -> list[dict[str, Any]]:
+    """
+    Simulate an incremental batch of e-commerce orders for a single day.
+
+    Models a daily arrival process using a Poisson distribution (lambda=4 orders/day).
+    Generates realistic basket sizes, Zipfian catalog selection, and timestamps distributed
+    over the current 24-hour cycle.
+    """
+    if not variants:
+        return []
+
+    rng = np.random.default_rng(seed)
+    now = reference_now if reference_now is not None else datetime.datetime.now(datetime.timezone.utc)
+
+    if num_orders is None:
+        num_orders = int(np.clip(rng.poisson(lam=4), 1, 8))
+
+    fake = Faker("en_US")
+    if seed is not None:
+        Faker.seed(seed)
+
+    # Product popularity
+    num_variants = len(variants)
+    ranks = np.arange(1, num_variants + 1)
+    zipf_weights = 1.0 / (ranks ** 1.3)
+    product_probs = zipf_weights / zipf_weights.sum()
+
+    orders = []
+    for _ in range(num_orders):
+        # Time distributed over past 24 hours
+        hour_offset = float(rng.uniform(0.1, 23.9))
+        order_time = now - datetime.timedelta(hours=hour_offset)
+
+        # Demographics
+        fn = fake.first_name()
+        ln = fake.last_name()
+        domain = str(rng.choice(EMAIL_DOMAINS))
+        clean_fn = "".join(c for c in fn if c.isalnum()).lower()
+        clean_ln = "".join(c for c in ln if c.isalnum()).lower()
+        email = f"{clean_fn}.{clean_ln}{rng.integers(10, 999)}@{domain}"
+
+        street = fake.street_address()
+        city = fake.city()
+        state = fake.state()
+        postcode = fake.postcode()
+        address = {
+            "first_name": fn,
+            "last_name": ln,
+            "address1": street,
+            "city": city,
+            "province": state,
+            "country": "United States",
+            "zip": postcode,
+        }
+
+        # Basket size: zero-truncated poisson
+        basket_size = int(np.clip(rng.poisson(lam=1.2) + 1, 1, 4))
+        chosen_indices = rng.choice(num_variants, size=basket_size, p=product_probs)
+
+        line_items = []
+        order_subtotal = 0.0
+        for idx in chosen_indices:
+            variant = variants[int(idx)]
+            qty = int(rng.choice([1, 2, 3], p=[0.75, 0.20, 0.05]))
+            item_price = float(variant["price"])
+            order_subtotal += item_price * qty
+            line_items.append({
+                "variant_id": variant["variant_id"],
+                "quantity": qty,
+                "price": str(item_price),
+            })
+
+        refund_roll = float(rng.random())
+        if refund_roll < 0.08:
+            financial_status = "refunded"
+        elif refund_roll < 0.12:
+            financial_status = "partially_refunded"
+        else:
+            financial_status = "paid"
+
+        orders.append({
+            "order": {
+                "email": email,
+                "created_at": order_time.isoformat(),
+                "processed_at": order_time.isoformat(),
+                "financial_status": financial_status,
+                "fulfillment_status": "fulfilled",
+                "customer": {
+                    "first_name": fn,
+                    "last_name": ln,
+                    "email": email,
+                },
+                "billing_address": address,
+                "shipping_address": address,
+                "line_items": line_items,
+                "tags": "daily_increment",
+                "test": True,
+                "transactions": [
+                    {
+                        "kind": "sale",
+                        "status": "success",
+                        "amount": str(round(order_subtotal, 2)),
+                    }
+                ],
+            }
+        })
+
+    orders.sort(key=lambda o: o["order"]["created_at"])
+    return orders

@@ -12,7 +12,7 @@ from typing import Sequence
 from dotenv import load_dotenv
 
 from src.seeding.catalog import fetch_catalog
-from src.seeding.simulator import simulate_order_stream
+from src.seeding.simulator import simulate_order_stream, simulate_daily_orders
 from src.seeding.pusher import push_orders_dry_run, push_orders_live
 from src.ingestion.fetch_shopify import fetch_shopify_orders
 from src.transform.models import build_analytical_marts
@@ -28,13 +28,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     seed_parser = subparsers.add_parser("seed", help="Generate and push synthetic orders")
     seed_parser.add_argument("--orders", type=int, default=100, help="Number of orders to generate")
+    seed_parser.add_argument("--daily", action="store_true", help="Generate a single-day order batch (3-8 orders)")
     seed_parser.add_argument("--dry-run", action="store_true", help="Save locally without sending to API")
     seed_parser.add_argument("--live", action="store_true", help="Push directly to live Shopify store")
 
     subparsers.add_parser("ingest", help="Extract raw orders from Shopify API")
     subparsers.add_parser("transform", help="Build DuckDB marts and export Parquet")
     subparsers.add_parser("export", help="Upload Parquet marts to Cloudflare R2")
-    subparsers.add_parser("run-all", help="Execute complete pipeline: ingest -> transform -> export")
+
+    run_all_parser = subparsers.add_parser("run-all", help="Execute complete pipeline: ingest -> transform -> export")
+    run_all_parser.add_argument("--seed-daily", action="store_true", help="Generate daily orders before ingestion")
+    run_all_parser.add_argument("--live", action="store_true", help="Push daily seed live to Shopify store")
 
     return parser
 
@@ -54,8 +58,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "seed":
         print(f"Fetching catalog from shop: {shop}...")
         catalog = fetch_catalog(shop, token, version)
-        print(f"Found {len(catalog)} variants. Simulating order stream...")
-        orders = simulate_order_stream(catalog, target_orders=args.orders, seed=42)
+        if args.daily:
+            print(f"Found {len(catalog)} variants. Simulating daily order increment...")
+            orders = simulate_daily_orders(catalog, num_orders=args.orders if args.orders != 100 else None, seed=42)
+        else:
+            print(f"Found {len(catalog)} variants. Simulating order stream...")
+            orders = simulate_order_stream(catalog, target_orders=args.orders, seed=42)
+
         if args.dry_run or not args.live:
             count = push_orders_dry_run(orders)
             print(f"Dry-run complete: {count} orders saved to data/raw/simulated_orders.json")
@@ -80,6 +89,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"Export complete: Uploaded {len(uploaded)} files: {uploaded}")
 
     elif args.command == "run-all":
+        if getattr(args, "seed_daily", False):
+            print(f"Fetching catalog from shop: {shop}...")
+            catalog = fetch_catalog(shop, token, version)
+            orders = simulate_daily_orders(catalog, seed=42)
+            if getattr(args, "live", False):
+                print(f"Pushing {len(orders)} daily orders to live Shopify store...")
+                count = push_orders_live(orders, shop, token, version)
+                print(f"Pushed {count} orders.")
+            else:
+                push_orders_dry_run(orders)
+
         print("Starting full pipeline run...")
         orders = fetch_shopify_orders(shop, token, version)
         print(f"Ingested {len(orders)} orders.")
