@@ -1,24 +1,34 @@
 <script>
   let { orders = [] } = $props();
 
-  let searchQuery = $state('');
-  let statusFilter = $state('all');
+  let searchQuery = $state("");
+  let statusFilter = $state("all");
   let currentPage = $state(1);
   const pageSize = 12;
 
   function formatCurrency(val) {
-    return '$' + Number(val || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return (
+      "$" +
+      Number(val || 0).toLocaleString(undefined, {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })
+    );
   }
 
   function formatDate(isoStr) {
-    if (!isoStr) return '-';
+    if (!isoStr) return "-";
     const d = new Date(isoStr);
-    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+    return d.toLocaleDateString(undefined, {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    });
   }
 
   let filteredOrders = $derived(() => {
     let result = orders;
-    if (statusFilter !== 'all') {
+    if (statusFilter !== "all") {
       result = result.filter((o) => o.financial_status === statusFilter);
     }
     if (searchQuery.trim()) {
@@ -26,7 +36,9 @@
       result = result.filter(
         (o) =>
           String(o.order_id).includes(q) ||
-          String(o.customer_email || '').toLowerCase().includes(q)
+          String(o.customer_email || "")
+            .toLowerCase()
+            .includes(q),
       );
     }
     return result;
@@ -43,7 +55,9 @@
   <div class="orders-head">
     <div>
       <h2 class="view-title">Order Transactions</h2>
-      <p class="view-sub">Granular Kimball fact grain (`fct_orders.parquet`) querying DuckDB</p>
+      <p class="view-sub">
+        Granular Kimball fact grain (<code>fct_orders.parquet</code>) querying DuckDB
+      </p>
     </div>
 
     <div class="filters-row">
@@ -60,24 +74,33 @@
         <button
           type="button"
           class="pill-btn"
-          class:is-active={statusFilter === 'all'}
-          onclick={() => { statusFilter = 'all'; currentPage = 1; }}
+          class:is-active={statusFilter === "all"}
+          onclick={() => {
+            statusFilter = "all";
+            currentPage = 1;
+          }}
         >
           All ({orders.length})
         </button>
         <button
           type="button"
           class="pill-btn"
-          class:is-active={statusFilter === 'paid'}
-          onclick={() => { statusFilter = 'paid'; currentPage = 1; }}
+          class:is-active={statusFilter === "paid"}
+          onclick={() => {
+            statusFilter = "paid";
+            currentPage = 1;
+          }}
         >
           Paid
         </button>
         <button
           type="button"
           class="pill-btn"
-          class:is-active={statusFilter === 'refunded'}
-          onclick={() => { statusFilter = 'refunded'; currentPage = 1; }}
+          class:is-active={statusFilter === "refunded"}
+          onclick={() => {
+            statusFilter = "refunded";
+            currentPage = 1;
+          }}
         >
           Refunded
         </button>
@@ -105,7 +128,7 @@
               <span class="order-id num">#{ord.order_id}</span>
             </td>
             <td>
-              <span class="cust-email">{ord.customer_email || 'Guest'}</span>
+              <span class="cust-email">{ord.customer_email || "Guest"}</span>
             </td>
             <td>{formatDate(ord.order_timestamp)}</td>
             <td>
@@ -229,7 +252,9 @@
     padding: 4px 10px;
     border-radius: var(--r-xs);
     cursor: pointer;
-    transition: background-color 0.15s ease, color 0.15s ease;
+    transition:
+      background-color 0.15s ease,
+      color 0.15s ease;
   }
 
   .pill-btn:hover {
