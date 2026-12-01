@@ -99,6 +99,9 @@ export default {
       let users;
       try {
         users = JSON.parse(env.AUTH_USERS_JSON || '{}');
+        if (!users || typeof users !== 'object' || Array.isArray(users)) {
+          throw new Error('AUTH_USERS_JSON must be a JSON object');
+        }
       } catch {
         return jsonResponse({ error: 'Authentication service misconfigured.' }, 500, corsHeaders);
       }

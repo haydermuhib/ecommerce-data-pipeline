@@ -9,15 +9,7 @@
   import { queryDuckDB, resetDuckDB } from './lib/duckdb.js';
   import { clearSession, verifyStoredSession } from './lib/auth.js';
 
-  let session = $state(null);
-  let authChecking = $state(true);
-  let activeTab = $state('dashboard');
-  let isDark = $state(true);
-  let loading = $state(false);
-  let refreshing = $state(false);
-  let loadError = $state('');
-
-  let metrics = $state({
+  const DEFAULT_METRICS = {
     grossRevenue: 0,
     totalOrders: 0,
     paidOrders: 0,
@@ -26,7 +18,18 @@
     aov: 0,
     repeatCustomers: 0,
     repeatCustomerRate: 0,
-  });
+  };
+
+  let session = $state(null);
+  let authChecking = $state(true);
+  let activeTab = $state('dashboard');
+  let isDark = $state(true);
+  let loading = $state(false);
+  let refreshing = $state(false);
+  let loadError = $state('');
+  let loadCounter = 0;
+
+  let metrics = $state({ ...DEFAULT_METRICS });
   let commercialDaily = $state([]);
   let recentOrders = $state([]);
   let allOrders = $state([]);
@@ -34,9 +37,11 @@
   let cohortData = $state([]);
 
   async function handleLogout() {
+    loadCounter += 1;
     clearSession();
     session = null;
     activeTab = 'dashboard';
+    metrics = { ...DEFAULT_METRICS };
     commercialDaily = [];
     recentOrders = [];
     allOrders = [];
@@ -48,15 +53,23 @@
     await resetDuckDB();
   }
 
-  async function loadData(activeSession = session) {
+  async function loadData(activeSession = session, { forceRefresh = false } = {}) {
     if (!activeSession) return;
+
+    const loadId = ++loadCounter;
+    const { token, role } = activeSession;
+    const isStale = () => loadId !== loadCounter || session?.token !== token;
+
     loading = !commercialDaily.length;
     refreshing = true;
     loadError = '';
 
-    const { token, role } = activeSession;
-
     try {
+      if (forceRefresh) {
+        await resetDuckDB();
+        if (isStale()) return;
+      }
+
       const overviewSummary = await queryDuckDB(
         `
         SELECT
@@ -74,21 +87,27 @@
         token,
         role
       );
+      if (isStale()) return;
 
-      commercialDaily = await queryDuckDB(
+      const nextCommercialDaily = await queryDuckDB(
         `SELECT * FROM mart_commercial_overview ORDER BY order_date;`,
         token,
         role
       );
+      if (isStale()) return;
 
-      cohortData = await queryDuckDB(
+      const nextCohortData = await queryDuckDB(
         `SELECT * FROM mart_cohort_retention ORDER BY cohort_month, month_number;`,
         token,
         role
       );
+      if (isStale()) return;
 
       let repeatCust = 0;
       let repeatRate = 0;
+      let nextAllOrders = [];
+      let nextRecentOrders = [];
+      let nextAllCustomers = [];
 
       if (role === 'analyst' || role === 'admin') {
         const customerSummary = await queryDuckDB(
@@ -101,6 +120,7 @@
           token,
           role
         );
+        if (isStale()) return;
 
         if (customerSummary.length > 0) {
           const totalCust = Number(customerSummary[0].total_customers) || 0;
@@ -108,29 +128,37 @@
           repeatRate = totalCust > 0 ? Math.round((repeatCust / totalCust) * 100) : 0;
         }
 
-        allOrders = await queryDuckDB(
+        nextAllOrders = await queryDuckDB(
           `SELECT * FROM fct_orders ORDER BY order_timestamp DESC;`,
           token,
           role
         );
-        recentOrders = allOrders.slice(0, 10);
+        if (isStale()) return;
+        nextRecentOrders = nextAllOrders.slice(0, 10);
 
-        allCustomers = await queryDuckDB(
+        nextAllCustomers = await queryDuckDB(
           `SELECT * FROM dim_customers ORDER BY lifetime_spend DESC;`,
           token,
           role
         );
+        if (isStale()) return;
       } else {
-        allOrders = [];
-        recentOrders = [];
-        allCustomers = [];
         const m1Summary = await queryDuckDB(
           `SELECT COALESCE(AVG(retention_rate) * 100, 0) AS avg_m1 FROM mart_cohort_retention WHERE month_number = 1;`,
           token,
           role
         );
+        if (isStale()) return;
         repeatRate = m1Summary.length > 0 ? Math.round(Number(m1Summary[0].avg_m1) || 0) : 0;
       }
+
+      if (isStale()) return;
+
+      commercialDaily = nextCommercialDaily;
+      cohortData = nextCohortData;
+      allOrders = nextAllOrders;
+      recentOrders = nextRecentOrders;
+      allCustomers = nextAllCustomers;
 
       if (overviewSummary.length > 0) {
         const o = overviewSummary[0];
@@ -149,16 +177,17 @@
         };
       }
     } catch (err) {
+      if (isStale()) return;
       if (err?.status === 401) {
         await handleLogout();
         return;
       }
-      if (session?.token === token) {
-        loadError = err?.message || 'Failed to load analytical data.';
-      }
+      loadError = err?.message || 'Failed to load analytical data.';
     } finally {
-      loading = false;
-      refreshing = false;
+      if (!isStale()) {
+        loading = false;
+        refreshing = false;
+      }
     }
   }
 
@@ -198,7 +227,7 @@
       onTabChange={(tab) => (activeTab = tab)}
       {isDark}
       onToggleTheme={toggleTheme}
-      onRefresh={() => loadData(session)}
+      onRefresh={() => loadData(session, { forceRefresh: true })}
       {refreshing}
       username={session.username}
       role={session.role}

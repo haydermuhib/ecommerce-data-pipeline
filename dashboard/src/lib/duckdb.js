@@ -113,6 +113,7 @@ export async function initDuckDB(token, role) {
       for (const file of files) {
         const res = await fetch(`${apiBase}/marts/${file}`, {
           headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
         });
         ensureCurrentGeneration();
 

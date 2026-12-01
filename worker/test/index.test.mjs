@@ -351,6 +351,20 @@ test('misconfigured AUTH_USERS_JSON or JWT_SIGNING_SECRET returns structured 500
   assert.equal(badUsersRes.headers.get('Access-Control-Allow-Origin'), 'https://haydermuhib.github.io');
   assert.deepEqual(await badUsersRes.json(), { error: 'Authentication service misconfigured.' });
 
+  const nullUsersEnv = await buildMockEnv();
+  nullUsersEnv.AUTH_USERS_JSON = 'null';
+  const nullUsersRes = await loginAs(nullUsersEnv, 'admin', 'admin-pass');
+  assert.equal(nullUsersRes.status, 500);
+  assert.equal(nullUsersRes.headers.get('Access-Control-Allow-Origin'), 'https://haydermuhib.github.io');
+  assert.deepEqual(await nullUsersRes.json(), { error: 'Authentication service misconfigured.' });
+
+  const arrayUsersEnv = await buildMockEnv();
+  arrayUsersEnv.AUTH_USERS_JSON = '[]';
+  const arrayUsersRes = await loginAs(arrayUsersEnv, '0', 'admin-pass');
+  assert.equal(arrayUsersRes.status, 500);
+  assert.equal(arrayUsersRes.headers.get('Access-Control-Allow-Origin'), 'https://haydermuhib.github.io');
+  assert.deepEqual(await arrayUsersRes.json(), { error: 'Authentication service misconfigured.' });
+
   const missingSecretEnv = await buildMockEnv();
   missingSecretEnv.JWT_SIGNING_SECRET = '';
   const missingSecretRes = await loginAs(missingSecretEnv, 'admin', 'admin-pass');
