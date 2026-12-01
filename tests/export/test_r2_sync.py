@@ -1,6 +1,5 @@
 """Tests for Cloudflare R2 Parquet synchronization client."""
 
-import os
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -12,9 +11,11 @@ from src.export.r2_sync import sync_parquet_files, upload_marts_to_r2
 
 
 def test_sync_parquet_files_uploads_only_parquet_files(tmp_path):
-    """Test that sync_parquet_files ignores non-parquet files and uploads parquet files."""
-    (tmp_path / "fct_orders.parquet").write_bytes(b"parquet_data_1")
-    (tmp_path / "dim_customers.parquet").write_bytes(b"parquet_data_2")
+    """Test that sync_parquet_files preserves subdirectories and ignores non-parquet files."""
+    (tmp_path / "analyst").mkdir()
+    (tmp_path / "admin").mkdir()
+    (tmp_path / "analyst" / "fct_orders.parquet").write_bytes(b"parquet_data_1")
+    (tmp_path / "admin" / "dim_customers.parquet").write_bytes(b"parquet_data_2")
     (tmp_path / "ignored.txt").write_bytes(b"text_data")
 
     mock_s3 = MagicMock()
@@ -24,15 +25,15 @@ def test_sync_parquet_files_uploads_only_parquet_files(tmp_path):
         s3_client=mock_s3,
     )
 
-    assert len(uploaded) == 2
-    assert "fct_orders.parquet" in uploaded
-    assert "dim_customers.parquet" in uploaded
+    assert uploaded == ["admin/dim_customers.parquet", "analyst/fct_orders.parquet"]
     assert mock_s3.upload_file.call_count == 2
 
 
-def test_sync_parquet_files_sets_content_type_and_destination_key(tmp_path):
-    """Test that parquet files are uploaded with application/vnd.apache.parquet content type and marts/ prefix."""
-    (tmp_path / "mart_cohort_retention.parquet").write_bytes(b"parquet_data")
+def test_sync_parquet_files_sets_content_type_cache_control_and_nested_key(tmp_path):
+    """Test that parquet files preserve tier directory under marts/ prefix with no-cache header."""
+    (tmp_path / "shared").mkdir()
+    target_file = tmp_path / "shared" / "mart_cohort_retention.parquet"
+    target_file.write_bytes(b"parquet_data")
 
     mock_s3 = MagicMock()
     uploaded = sync_parquet_files(
@@ -41,12 +42,15 @@ def test_sync_parquet_files_sets_content_type_and_destination_key(tmp_path):
         s3_client=mock_s3,
     )
 
-    assert uploaded == ["mart_cohort_retention.parquet"]
+    assert uploaded == ["shared/mart_cohort_retention.parquet"]
     mock_s3.upload_file.assert_called_once_with(
-        os.path.join(str(tmp_path), "mart_cohort_retention.parquet"),
+        str(target_file),
         "analytics-bucket",
-        "marts/mart_cohort_retention.parquet",
-        ExtraArgs={"ContentType": "application/vnd.apache.parquet"},
+        "marts/shared/mart_cohort_retention.parquet",
+        ExtraArgs={
+            "ContentType": "application/vnd.apache.parquet",
+            "CacheControl": "no-cache",
+        },
     )
 
 
