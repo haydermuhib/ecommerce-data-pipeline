@@ -3,7 +3,7 @@
   import RevenueChart from '../components/RevenueChart.svelte';
   import HealthDonut from '../components/HealthDonut.svelte';
 
-  let { metrics = {}, commercialDaily = [], recentOrders = [], role = 'viewer' } = $props();
+  let { metrics = {}, commercialDaily = [], recentOrders = [], role = 'viewer', isDark = true } = $props();
 
   function formatCurrency(val) {
     return '$' + Number(val || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -54,7 +54,7 @@
   <!-- Charts Row -->
   <div class="charts-grid">
     <div class="chart-col-main">
-      <RevenueChart data={commercialDaily} />
+      <RevenueChart data={commercialDaily} {isDark} />
     </div>
     <div class="chart-col-side">
       <HealthDonut
@@ -63,6 +63,7 @@
         totalCount={metrics.totalOrders || 0}
         grossRevenue={metrics.grossRevenue || 0}
         aov={metrics.aov || 0}
+        {isDark}
       />
     </div>
   </div>

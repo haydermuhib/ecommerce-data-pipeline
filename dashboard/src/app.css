@@ -233,29 +233,3 @@ body {
   color: var(--bg);
   border-color: var(--text);
 }
-
-/* Heatmap Grid */
-.heatmap-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-}
-
-.heatmap-table th,
-.heatmap-table td {
-  padding: 10px 12px;
-  text-align: center;
-  border: 1px solid var(--line);
-}
-
-.heatmap-table th {
-  font-weight: 500;
-  color: var(--faint);
-  font-size: 13px;
-}
-
-.heatmap-cell {
-  font-weight: 600;
-  font-size: 13px;
-}

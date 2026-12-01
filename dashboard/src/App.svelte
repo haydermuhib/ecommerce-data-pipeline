@@ -217,13 +217,13 @@
     {:else}
       <main class="main-content">
         {#if activeTab === 'dashboard'}
-          <DashboardView {metrics} {commercialDaily} {recentOrders} role={session.role} />
+          <DashboardView {metrics} {commercialDaily} {recentOrders} role={session.role} {isDark} />
         {:else if activeTab === 'orders' && (session.role === 'analyst' || session.role === 'admin')}
           <OrdersView orders={allOrders} />
         {:else if activeTab === 'customers' && (session.role === 'analyst' || session.role === 'admin')}
           <CustomersView customers={allCustomers} />
         {:else if activeTab === 'retention'}
-          <CohortView {cohortData} />
+          <CohortView {cohortData} {isDark} />
         {/if}
       </main>
     {/if}
