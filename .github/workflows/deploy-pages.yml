@@ -41,6 +41,8 @@ jobs:
           npm ci
 
       - name: Build Svelte dashboard
+        env:
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
         run: |
           cd dashboard
           npm run build
