@@ -104,6 +104,7 @@ async function buildMockEnv({ loginLimitOk = true, dataLimitOk = true } = {}) {
           body: new Response(data).body,
           size: data.length,
           httpEtag: etag,
+          ...(options.range ? { range: { offset: 0, length: data.length } } : {}),
           writeHttpMetadata: (headers) => headers.set('Content-Type', 'application/vnd.apache.parquet'),
         };
       },

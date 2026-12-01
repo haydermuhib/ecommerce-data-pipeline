@@ -178,10 +178,12 @@ export default {
       }
 
       try {
-        const object = await env.MARTS_BUCKET.get(target.key, {
-          range: request.headers,
-          onlyIf: request.headers,
-        });
+        const hasRangeHeader = request.headers.has('range');
+        const getOptions = { onlyIf: request.headers };
+        if (hasRangeHeader) {
+          getOptions.range = request.headers;
+        }
+        const object = await env.MARTS_BUCKET.get(target.key, getOptions);
 
         if (!object) {
           return jsonResponse({ error: 'Mart object missing in storage.' }, 404, corsHeaders);
@@ -196,7 +198,7 @@ export default {
         }
 
         let status = 200;
-        if (object.range) {
+        if (hasRangeHeader && object.range) {
           status = 206;
           const length =
             object.range.length ??
