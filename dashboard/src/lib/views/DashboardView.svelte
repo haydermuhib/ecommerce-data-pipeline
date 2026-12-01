@@ -3,7 +3,7 @@
   import RevenueChart from '../components/RevenueChart.svelte';
   import HealthDonut from '../components/HealthDonut.svelte';
 
-  let { metrics = {}, commercialDaily = [], recentOrders = [] } = $props();
+  let { metrics = {}, commercialDaily = [], recentOrders = [], role = 'viewer' } = $props();
 
   function formatCurrency(val) {
     return '$' + Number(val || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -14,6 +14,8 @@
     const d = new Date(isoStr);
     return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
   }
+
+  let canViewTransactions = $derived(role === 'analyst' || role === 'admin');
 </script>
 
 <div class="view-content">
@@ -41,9 +43,9 @@
       badgeType="up"
     />
     <MetricCard
-      label="Returning Customers"
+      label={canViewTransactions ? 'Returning Customers' : 'Avg M1 Retention'}
       value="{metrics.repeatCustomerRate || 0}%"
-      subtext="{metrics.repeatCustomers || 0} multi-order buyers"
+      subtext={canViewTransactions ? `${metrics.repeatCustomers || 0} multi-order buyers` : 'Month-1 repeat buyer rate'}
       badgeText="Retention"
       badgeType={Number(metrics.repeatCustomerRate) > 15 ? 'up' : 'neutral'}
     />
@@ -66,54 +68,56 @@
   </div>
 
   <!-- Recent Orders Table Preview -->
-  <div class="glass-panel recent-orders-panel">
-    <div class="table-header">
-      <div>
-        <h3 class="panel-title">Recent Transactions</h3>
-        <p class="panel-subtitle">Extracted live from Shopify Admin API and modeled via DuckDB</p>
+  {#if canViewTransactions}
+    <div class="glass-panel recent-orders-panel">
+      <div class="table-header">
+        <div>
+          <h3 class="panel-title">Recent Transactions</h3>
+          <p class="panel-subtitle">Extracted live from Shopify Admin API and modeled via DuckDB</p>
+        </div>
+      </div>
+
+      <div class="table-container">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Order ID</th>
+              <th>Customer</th>
+              <th>Timestamp</th>
+              <th>Status</th>
+              <th class="th-num">Amount</th>
+              <th class="th-num">Net revenue</th>
+            </tr>
+          </thead>
+          <tbody>
+            {#each recentOrders.slice(0, 8) as ord}
+              <tr>
+                <td>
+                  <span class="order-id num">#{ord.order_id}</span>
+                </td>
+                <td>
+                  <span class="cust-email">{ord.customer_email || 'Guest'}</span>
+                </td>
+                <td>{formatDate(ord.order_timestamp)}</td>
+                <td>
+                  <span class="badge badge--{ord.financial_status === 'paid' ? 'up' : 'down'}">
+                    {ord.financial_status}
+                  </span>
+                </td>
+                <td class="num-cell num">{formatCurrency(ord.total_amount)}</td>
+                <td class="num-cell num font-semibold">{formatCurrency(ord.net_revenue)}</td>
+              </tr>
+            {/each}
+            {#if recentOrders.length === 0}
+              <tr>
+                <td colspan="6" class="empty-state">No transaction records available.</td>
+              </tr>
+            {/if}
+          </tbody>
+        </table>
       </div>
     </div>
-
-    <div class="table-container">
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th>Order ID</th>
-            <th>Customer</th>
-            <th>Timestamp</th>
-            <th>Status</th>
-            <th class="th-num">Amount</th>
-            <th class="th-num">Net revenue</th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each recentOrders.slice(0, 8) as ord}
-            <tr>
-              <td>
-                <span class="order-id num">#{ord.order_id}</span>
-              </td>
-              <td>
-                <span class="cust-email">{ord.customer_email || 'Guest'}</span>
-              </td>
-              <td>{formatDate(ord.order_timestamp)}</td>
-              <td>
-                <span class="badge badge--{ord.financial_status === 'paid' ? 'up' : 'down'}">
-                  {ord.financial_status}
-                </span>
-              </td>
-              <td class="num-cell num">{formatCurrency(ord.total_amount)}</td>
-              <td class="num-cell num font-semibold">{formatCurrency(ord.net_revenue)}</td>
-            </tr>
-          {/each}
-          {#if recentOrders.length === 0}
-            <tr>
-              <td colspan="6" class="empty-state">No transaction records available.</td>
-            </tr>
-          {/if}
-        </tbody>
-      </table>
-    </div>
-  </div>
+  {/if}
 </div>
 
 <style>

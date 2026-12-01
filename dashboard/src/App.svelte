@@ -5,14 +5,18 @@
   import OrdersView from './lib/views/OrdersView.svelte';
   import CustomersView from './lib/views/CustomersView.svelte';
   import CohortView from './lib/views/CohortView.svelte';
-  import { queryDuckDB } from './lib/duckdb';
+  import LoginView from './lib/views/LoginView.svelte';
+  import { queryDuckDB, resetDuckDB } from './lib/duckdb.js';
+  import { clearSession, verifyStoredSession } from './lib/auth.js';
 
+  let session = $state(null);
+  let authChecking = $state(true);
   let activeTab = $state('dashboard');
   let isDark = $state(true);
-  let loading = $state(true);
+  let loading = $state(false);
   let refreshing = $state(false);
+  let loadError = $state('');
 
-  // Analytical reactive datasets
   let metrics = $state({
     grossRevenue: 0,
     totalOrders: 0,
@@ -29,35 +33,109 @@
   let allCustomers = $state([]);
   let cohortData = $state([]);
 
-  async function loadData() {
+  async function handleLogout() {
+    clearSession();
+    session = null;
+    activeTab = 'dashboard';
+    commercialDaily = [];
+    recentOrders = [];
+    allOrders = [];
+    allCustomers = [];
+    cohortData = [];
+    loadError = '';
+    loading = false;
+    refreshing = false;
+    await resetDuckDB();
+  }
+
+  async function loadData(activeSession = session) {
+    if (!activeSession) return;
+    loading = !commercialDaily.length;
     refreshing = true;
+    loadError = '';
+
+    const { token, role } = activeSession;
+
     try {
-      // 1. KPI Aggregations from fct_orders
-      const orderSummary = await queryDuckDB(`
-        SELECT 
-          COALESCE(SUM(CASE WHEN financial_status = 'paid' THEN total_amount ELSE 0 END), 0) AS gross_revenue,
-          COUNT(*) AS total_orders,
-          COALESCE(SUM(CASE WHEN financial_status = 'paid' THEN 1 ELSE 0 END), 0) AS paid_orders,
-          COALESCE(SUM(CASE WHEN financial_status = 'refunded' THEN 1 ELSE 0 END), 0) AS refunded_orders,
-          COALESCE(AVG(CASE WHEN financial_status = 'paid' THEN total_amount ELSE NULL END), 0) AS aov
-        FROM fct_orders;
-      `);
+      const overviewSummary = await queryDuckDB(
+        `
+        SELECT
+          COALESCE(SUM(gross_revenue), 0) AS gross_revenue,
+          COALESCE(SUM(total_orders), 0) AS total_orders,
+          COALESCE(SUM(paid_orders), 0) AS paid_orders,
+          COALESCE(SUM(refunded_orders), 0) AS refunded_orders,
+          CASE
+            WHEN COALESCE(SUM(paid_orders), 0) > 0
+              THEN SUM(gross_revenue) / SUM(paid_orders)
+            ELSE 0
+          END AS aov
+        FROM mart_commercial_overview;
+        `,
+        token,
+        role
+      );
 
-      // 2. Customer loyalty and retention from dim_customers
-      const customerSummary = await queryDuckDB(`
-        SELECT 
-          COUNT(DISTINCT customer_id) AS total_customers,
-          COALESCE(SUM(CASE WHEN lifetime_orders > 1 THEN 1 ELSE 0 END), 0) AS repeat_customers
-        FROM dim_customers;
-      `);
+      commercialDaily = await queryDuckDB(
+        `SELECT * FROM mart_commercial_overview ORDER BY order_date;`,
+        token,
+        role
+      );
 
-      if (orderSummary.length > 0 && customerSummary.length > 0) {
-        const o = orderSummary[0];
-        const c = customerSummary[0];
+      cohortData = await queryDuckDB(
+        `SELECT * FROM mart_cohort_retention ORDER BY cohort_month, month_number;`,
+        token,
+        role
+      );
+
+      let repeatCust = 0;
+      let repeatRate = 0;
+
+      if (role === 'analyst' || role === 'admin') {
+        const customerSummary = await queryDuckDB(
+          `
+          SELECT
+            COUNT(DISTINCT customer_id) AS total_customers,
+            COALESCE(SUM(CASE WHEN lifetime_orders > 1 THEN 1 ELSE 0 END), 0) AS repeat_customers
+          FROM dim_customers;
+          `,
+          token,
+          role
+        );
+
+        if (customerSummary.length > 0) {
+          const totalCust = Number(customerSummary[0].total_customers) || 0;
+          repeatCust = Number(customerSummary[0].repeat_customers) || 0;
+          repeatRate = totalCust > 0 ? Math.round((repeatCust / totalCust) * 100) : 0;
+        }
+
+        allOrders = await queryDuckDB(
+          `SELECT * FROM fct_orders ORDER BY order_timestamp DESC;`,
+          token,
+          role
+        );
+        recentOrders = allOrders.slice(0, 10);
+
+        allCustomers = await queryDuckDB(
+          `SELECT * FROM dim_customers ORDER BY lifetime_spend DESC;`,
+          token,
+          role
+        );
+      } else {
+        allOrders = [];
+        recentOrders = [];
+        allCustomers = [];
+        const m1Summary = await queryDuckDB(
+          `SELECT COALESCE(AVG(retention_rate) * 100, 0) AS avg_m1 FROM mart_cohort_retention WHERE month_number = 1;`,
+          token,
+          role
+        );
+        repeatRate = m1Summary.length > 0 ? Math.round(Number(m1Summary[0].avg_m1) || 0) : 0;
+      }
+
+      if (overviewSummary.length > 0) {
+        const o = overviewSummary[0];
         const totalOrd = Number(o.total_orders) || 0;
         const paidOrd = Number(o.paid_orders) || 0;
-        const totalCust = Number(c.total_customers) || 0;
-        const repeatCust = Number(c.repeat_customers) || 0;
 
         metrics = {
           grossRevenue: Number(o.gross_revenue),
@@ -67,36 +145,27 @@
           paidPct: totalOrd > 0 ? Math.round((paidOrd / totalOrd) * 100) : 0,
           aov: Number(o.aov),
           repeatCustomers: repeatCust,
-          repeatCustomerRate: totalCust > 0 ? Math.round((repeatCust / totalCust) * 100) : 0,
+          repeatCustomerRate: repeatRate,
         };
       }
-
-      // 3. Daily Commercial Timeseries
-      commercialDaily = await queryDuckDB(`
-        SELECT * FROM mart_commercial_overview ORDER BY order_date;
-      `);
-
-      // 4. Granular Orders
-      allOrders = await queryDuckDB(`
-        SELECT * FROM fct_orders ORDER BY order_timestamp DESC;
-      `);
-      recentOrders = allOrders.slice(0, 10);
-
-      // 5. Customer Dimensions
-      allCustomers = await queryDuckDB(`
-        SELECT * FROM dim_customers ORDER BY lifetime_spend DESC;
-      `);
-
-      // 6. Cohort Retention Matrix
-      cohortData = await queryDuckDB(`
-        SELECT * FROM mart_cohort_retention ORDER BY cohort_month, month_number;
-      `);
     } catch (err) {
-      console.error('Failed to load analytical data from DuckDB:', err);
+      if (err?.status === 401) {
+        await handleLogout();
+        return;
+      }
+      if (session?.token === token) {
+        loadError = err?.message || 'Failed to load analytical data.';
+      }
     } finally {
       loading = false;
       refreshing = false;
     }
+  }
+
+  function handleLoginSuccess(newSession) {
+    session = newSession;
+    activeTab = 'dashboard';
+    loadData(newSession);
   }
 
   function toggleTheme() {
@@ -104,39 +173,60 @@
     document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
   }
 
-  onMount(() => {
+  onMount(async () => {
     document.documentElement.dataset.theme = 'dark';
-    loadData();
+    const existing = await verifyStoredSession();
+    authChecking = false;
+    if (existing) {
+      session = existing;
+      await loadData(existing);
+    }
   });
 </script>
 
 <div class="app-container">
-  <Header
-    {activeTab}
-    onTabChange={(tab) => (activeTab = tab)}
-    {isDark}
-    onToggleTheme={toggleTheme}
-    onRefresh={loadData}
-    {refreshing}
-  />
-
-  {#if loading}
+  {#if authChecking}
     <div class="loading-state">
       <div class="spinner"></div>
-      <p class="loading-text">Initializing in-browser DuckDB-Wasm engine and parsing Parquet marts...</p>
+      <p class="loading-text">Checking session...</p>
     </div>
+  {:else if !session}
+    <LoginView {isDark} onToggleTheme={toggleTheme} onLoginSuccess={handleLoginSuccess} />
   {:else}
-    <main class="main-content">
-      {#if activeTab === 'dashboard'}
-        <DashboardView {metrics} {commercialDaily} {recentOrders} />
-      {:else if activeTab === 'orders'}
-        <OrdersView orders={allOrders} />
-      {:else if activeTab === 'customers'}
-        <CustomersView customers={allCustomers} />
-      {:else if activeTab === 'retention'}
-        <CohortView {cohortData} />
-      {/if}
-    </main>
+    <Header
+      {activeTab}
+      onTabChange={(tab) => (activeTab = tab)}
+      {isDark}
+      onToggleTheme={toggleTheme}
+      onRefresh={() => loadData(session)}
+      {refreshing}
+      username={session.username}
+      role={session.role}
+      onLogout={handleLogout}
+    />
+
+    {#if loading}
+      <div class="loading-state">
+        <div class="spinner"></div>
+        <p class="loading-text">Initializing in-browser DuckDB-Wasm engine and fetching role-scoped marts...</p>
+      </div>
+    {:else if loadError}
+      <div class="glass-panel" style="color: var(--down-ink); background: var(--down-soft);">
+        {loadError}
+      </div>
+    {:else}
+      <main class="main-content">
+        {#if activeTab === 'dashboard'}
+          <DashboardView {metrics} {commercialDaily} {recentOrders} role={session.role} />
+        {:else if activeTab === 'orders' && (session.role === 'analyst' || session.role === 'admin')}
+          <OrdersView orders={allOrders} />
+        {:else if activeTab === 'customers' && (session.role === 'analyst' || session.role === 'admin')}
+          <CustomersView customers={allCustomers} />
+        {:else if activeTab === 'retention'}
+          <CohortView {cohortData} />
+        {/if}
+      </main>
+    {/if}
   {/if}
 </div>
 

@@ -8,14 +8,19 @@
     onToggleTheme = () => {},
     onRefresh = () => {},
     refreshing = false,
+    username = '',
+    role = 'viewer',
+    onLogout = () => {},
   } = $props();
 
-  const tabs = [
-    { id: 'dashboard', label: 'Dashboard' },
-    { id: 'orders', label: 'Orders' },
-    { id: 'customers', label: 'Customers' },
-    { id: 'retention', label: 'Cohort Matrix' },
+  const allTabs = [
+    { id: 'dashboard', label: 'Dashboard', roles: ['viewer', 'analyst', 'admin'] },
+    { id: 'orders', label: 'Orders', roles: ['analyst', 'admin'] },
+    { id: 'customers', label: 'Customers', roles: ['analyst', 'admin'] },
+    { id: 'retention', label: 'Cohort Matrix', roles: ['viewer', 'analyst', 'admin'] },
   ];
+
+  let visibleTabs = $derived(allTabs.filter((tab) => tab.roles.includes(role)));
 </script>
 
 <header class="app-header">
@@ -30,7 +35,7 @@
   </div>
 
   <nav class="tabs-nav">
-    {#each tabs as tab}
+    {#each visibleTabs as tab}
       <button
         type="button"
         class="tab-btn"
@@ -43,9 +48,9 @@
   </nav>
 
   <div class="header-right">
-    <div class="live-indicator" title="Connected to live Shopify Development Store">
+    <div class="live-indicator" title="Authenticated session against Cloudflare Worker">
       <span class="live-dot"></span>
-      <span class="live-label">Store Connected</span>
+      <span class="live-label">{username} ({role})</span>
     </div>
 
     <button
@@ -53,7 +58,7 @@
       class="header-btn"
       onclick={onRefresh}
       disabled={refreshing}
-      title="Refresh analytics from DuckDB Parquet marts"
+      title="Refresh analytics from private Cloudflare R2 marts"
     >
       <span class:is-spinning={refreshing}>
         <Icons name="refresh" size={15} />
@@ -68,6 +73,16 @@
       aria-label="Toggle dark and light theme"
     >
       <Icons name={isDark ? 'sun' : 'moon'} size={15} />
+    </button>
+
+    <button
+      type="button"
+      class="header-icon-btn"
+      onclick={onLogout}
+      aria-label="Sign out"
+      title="Sign out"
+    >
+      <Icons name="logout" size={15} />
     </button>
   </div>
 </header>
