@@ -32,3 +32,6 @@ dashboard/dist/
 .DS_Store
 .vscode/
 .idea/
+
+# Local git worktrees
+.worktrees/
