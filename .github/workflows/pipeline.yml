@@ -25,6 +25,14 @@ jobs:
           pixi-version: latest
           cache: true
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run Worker Test Suite
+        run: cd worker && node --test test/index.test.mjs
+
       - name: Run Test Suite
         run: pixi run pytest -v
 

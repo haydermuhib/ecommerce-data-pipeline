@@ -13,27 +13,31 @@ def sync_parquet_files(
 ) -> list[str]:
     """Upload analytical parquet files from local directory to an S3-compatible bucket.
 
-    Only files ending in .parquet are transferred. Content-Type is explicitly
-    set to application/vnd.apache.parquet to support HTTP range requests
-    by client-side query engines.
+    Preserves subdirectory tiers (shared/, analyst/, admin/) beneath the target
+    prefix and attaches CacheControl=no-cache alongside Apache Parquet MIME type.
     """
     uploaded_files: list[str] = []
     if not os.path.exists(local_dir):
         return uploaded_files
 
+    extra_args = {
+        "ContentType": "application/vnd.apache.parquet",
+        "CacheControl": "no-cache",
+    }
+
     for root, _, files in os.walk(local_dir):
         for file in sorted(files):
             if file.endswith(".parquet"):
                 local_path = os.path.join(root, file)
-                s3_key = f"{prefix}/{file}" if prefix else file
-                extra_args = {"ContentType": "application/vnd.apache.parquet"}
+                rel_path = os.path.relpath(local_path, local_dir).replace(os.sep, "/")
+                s3_key = f"{prefix}/{rel_path}" if prefix else rel_path
                 s3_client.upload_file(
                     local_path,
                     bucket_name,
                     s3_key,
                     ExtraArgs=extra_args,
                 )
-                uploaded_files.append(file)
+                uploaded_files.append(rel_path)
 
     return sorted(uploaded_files)
 

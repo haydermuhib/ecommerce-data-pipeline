@@ -1,101 +1,126 @@
 <script>
-  let { cohortData = [] } = $props();
+  import EChart from '../components/EChart.svelte';
+  import { readChartColors } from '../chartTheme.js';
 
-  let cohortMatrix = $derived(() => {
-    if (!cohortData || cohortData.length === 0) return { cohorts: [], maxMonth: 0 };
+  let { cohortData = [], isDark = true } = $props();
 
-    const cohortMap = new Map();
+  let cohortSummary = $derived.by(() => {
+    if (!cohortData || cohortData.length === 0) {
+      return { cohorts: [], months: [], points: [], sizeByCohort: {} };
+    }
+    const cohortSet = new Set();
+    const sizeByCohort = {};
     let maxM = 0;
 
     for (const row of cohortData) {
-      const c = row.cohort_month;
+      cohortSet.add(row.cohort_month);
+      sizeByCohort[row.cohort_month] = Number(row.cohort_size) || 0;
       const m = Number(row.month_number) || 0;
       if (m > maxM) maxM = m;
-
-      if (!cohortMap.has(c)) {
-        cohortMap.set(c, {
-          cohort_month: c,
-          cohort_size: Number(row.cohort_size) || 0,
-          months: {},
-        });
-      }
-
-      cohortMap.get(c).months[m] = {
-        active: Number(row.active_customers) || 0,
-        rate: Number(row.retention_rate) || 0,
-      };
     }
 
-    const sortedCohorts = Array.from(cohortMap.values()).sort((a, b) =>
-      a.cohort_month.localeCompare(b.cohort_month)
-    );
+    const cohorts = Array.from(cohortSet).sort((a, b) => b.localeCompare(a));
+    const months = Array.from({ length: maxM + 1 }, (_, i) => `M${i}`);
+    const cohortIdx = new Map(cohorts.map((c, idx) => [c, idx]));
 
-    return { cohorts: sortedCohorts, maxMonth: maxM };
+    const points = cohortData.map((row) => {
+      const m = Number(row.month_number) || 0;
+      const y = cohortIdx.get(row.cohort_month);
+      const pct = Number(((Number(row.retention_rate) || 0) * 100).toFixed(1));
+      return [m, y, pct, Number(row.active_customers) || 0, sizeByCohort[row.cohort_month]];
+    });
+
+    return { cohorts, months, points, sizeByCohort };
   });
 
-  function getCellColor(rate) {
-    if (rate === undefined || rate === null) return 'transparent';
-    if (rate >= 0.8) return 'rgba(22, 163, 74, 0.25)';
-    if (rate >= 0.4) return 'rgba(22, 163, 74, 0.16)';
-    if (rate >= 0.15) return 'rgba(2, 132, 199, 0.18)';
-    if (rate > 0) return 'rgba(2, 132, 199, 0.10)';
-    return 'transparent';
-  }
+  let heatmapOption = $derived.by(() => {
+    void isDark;
+    const c = readChartColors();
+    const { cohorts, months, points, sizeByCohort } = cohortSummary;
+
+    return {
+      textStyle: { fontFamily: 'Urbanist, sans-serif' },
+      tooltip: {
+        position: 'top',
+        confine: true,
+        backgroundColor: c.surface,
+        borderColor: c.line,
+        borderWidth: 1,
+        textStyle: { color: c.text, fontSize: 12 },
+        formatter: (params) => {
+          const val = params?.value;
+          if (!Array.isArray(val)) return '';
+          const [mIdx, cIdx, pct, active, size] = val;
+          return `<div style="font-weight:600;">${cohorts[cIdx]} - ${months[mIdx]}</div><div>Retention: ${pct}% (${active} / ${size} buyers)</div>`;
+        },
+      },
+      grid: { top: 20, right: 24, bottom: 56, left: 20, containLabel: true },
+      xAxis: {
+        type: 'category',
+        data: months,
+        axisLine: { lineStyle: { color: c.line } },
+        axisLabel: { color: c.faint, fontSize: 12 },
+        splitArea: { show: false },
+      },
+      yAxis: {
+        type: 'category',
+        data: cohorts.map((name) => `${name} (${sizeByCohort[name]})`),
+        axisLine: { lineStyle: { color: c.line } },
+        axisLabel: { color: c.faint, fontSize: 12 },
+        splitArea: { show: false },
+      },
+      visualMap: {
+        min: 0,
+        max: 100,
+        calculable: false,
+        orient: 'horizontal',
+        left: 'center',
+        bottom: 6,
+        textStyle: { color: c.faint, fontSize: 11 },
+        inRange: { color: [c.surface, c.primary, c.up] },
+      },
+      series: [
+        {
+          type: 'heatmap',
+          data: points,
+          label: {
+            show: true,
+            color: c.text,
+            textBorderColor: c.surface,
+            textBorderWidth: 2,
+            fontSize: 11,
+            formatter: (params) => `${params.value[2]}%`,
+          },
+          itemStyle: {
+            borderColor: c.line,
+            borderWidth: 1,
+            borderRadius: 3,
+          },
+        },
+      ],
+    };
+  });
 </script>
 
 <div class="glass-panel cohort-view">
   <div class="cohort-head">
     <div>
       <h2 class="view-title">Cohort Retention Matrix</h2>
-      <p class="view-sub">Month-over-month customer retention decay (`mart_cohort_retention.parquet`)</p>
+      <p class="view-sub">Month-over-month customer retention decay (<code>mart_cohort_retention.parquet</code>)</p>
     </div>
   </div>
 
-  <div class="table-container">
-    <table class="heatmap-table">
-      <thead>
-        <tr>
-          <th style="text-align: left;">Cohort month</th>
-          <th>Cohort size</th>
-          {#each Array(cohortMatrix().maxMonth + 1) as _, m}
-            <th>Month {m}</th>
-          {/each}
-        </tr>
-      </thead>
-      <tbody>
-        {#each cohortMatrix().cohorts as c}
-          <tr>
-            <td style="text-align: left; font-weight: 600;" class="num">{c.cohort_month}</td>
-            <td style="font-weight: 500; color: var(--muted);" class="num">{c.cohort_size}</td>
-            {#each Array(cohortMatrix().maxMonth + 1) as _, m}
-              {@const cell = c.months[m]}
-              {#if cell !== undefined}
-                <td style="background-color: {getCellColor(cell.rate)};">
-                  <div class="heatmap-cell num">
-                    {(cell.rate * 100).toFixed(1)}%
-                    <span class="active-sub">({cell.active})</span>
-                  </div>
-                </td>
-              {:else}
-                <td class="empty-cell">-</td>
-              {/if}
-            {/each}
-          </tr>
-        {/each}
-        {#if cohortMatrix().cohorts.length === 0}
-          <tr>
-            <td colspan="8" class="empty-state">No cohort retention data available yet.</td>
-          </tr>
-        {/if}
-      </tbody>
-    </table>
-  </div>
+  {#if cohortSummary.cohorts.length === 0}
+    <div class="empty-state">No cohort retention data available yet.</div>
+  {:else}
+    <EChart option={heatmapOption} height="340px" {isDark} />
+  {/if}
 
   <div class="cohort-notes">
     <div class="note-card">
       <div class="note-title">Analytical Interpretation</div>
       <p class="note-desc">
-        Month 0 measures initial conversion efficiency (paid transactions during acquisition). Subsequent months (M1, M2...) track customer repeat velocity modeled via Exponential repurchase intervals. High retention in M1/M2 indicates effective customer loyalty and payback acceleration.
+        Month 0 measures initial conversion efficiency (paid transactions during acquisition). Subsequent months (M1, M2...) track customer repeat velocity modeled via Exponential repurchase intervals.
       </p>
     </div>
   </div>
@@ -123,26 +148,6 @@
   .view-sub {
     font-size: 12px;
     color: var(--faint);
-  }
-
-  .heatmap-cell {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 2px;
-    padding: 6px 4px;
-    font-weight: 600;
-  }
-
-  .active-sub {
-    font-size: 10px;
-    font-weight: 500;
-    color: var(--faint);
-  }
-
-  .empty-cell {
-    color: var(--faint);
-    background: transparent;
   }
 
   .cohort-notes {

@@ -1,51 +1,93 @@
 <script>
-  let { data = [] } = $props();
+  import EChart from './EChart.svelte';
+  import { readChartColors } from '../chartTheme.js';
 
+  let { data = [], isDark = true } = $props();
   let timeFilter = $state('all');
-  let hoveredPoint = $state(null);
 
-  let filteredData = $derived(() => {
+  let filteredData = $derived.by(() => {
     if (!data || data.length === 0) return [];
     if (timeFilter === '30d') return data.slice(-30);
     if (timeFilter === '60d') return data.slice(-60);
     return data;
   });
 
-  const width = 680;
-  const height = 240;
-  const padding = { top: 20, right: 20, bottom: 35, left: 45 };
-
-  let chartPoints = $derived(() => {
-    const list = filteredData();
-    if (list.length === 0) return { path: '', area: '', points: [], maxVal: 0 };
-
+  let chartOption = $derived.by(() => {
+    void isDark;
+    const c = readChartColors();
+    const list = filteredData;
+    const dates = list.map((d) => String(d.order_date).slice(0, 10));
     const revenues = list.map((d) => Number(d.gross_revenue) || 0);
-    const maxVal = Math.max(...revenues, 100);
+    const orders = list.map((d) => Number(d.total_orders) || 0);
 
-    const innerW = width - padding.left - padding.right;
-    const innerH = height - padding.top - padding.bottom;
-
-    const points = list.map((d, i) => {
-      const x = padding.left + (i / Math.max(list.length - 1, 1)) * innerW;
-      const y = padding.top + innerH - (Number(d.gross_revenue || 0) / maxVal) * innerH;
-      return { x, y, date: d.order_date, value: d.gross_revenue, orders: d.total_orders };
-    });
-
-    if (points.length === 1) {
-      points.push({ ...points[0], x: points[0].x + 50 });
-    }
-
-    // Straight segment lines (taste-skill: straight lines, no smoothed spline)
-    const linePath = `M ${points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' L ')}`;
-    const areaPath = `${linePath} L ${points[points.length - 1].x.toFixed(1)},${height - padding.bottom} L ${points[0].x.toFixed(1)},${height - padding.bottom} Z`;
-
-    return { path: linePath, area: areaPath, points, maxVal };
+    return {
+      animationDuration: 300,
+      textStyle: { fontFamily: 'Urbanist, sans-serif' },
+      grid: { top: 18, right: 16, bottom: 52, left: 16, containLabel: true },
+      tooltip: {
+        trigger: 'axis',
+        confine: true,
+        backgroundColor: c.surface,
+        borderColor: c.line,
+        borderWidth: 1,
+        textStyle: { color: c.text, fontSize: 12 },
+        axisPointer: {
+          type: 'line',
+          lineStyle: { color: c.faint, type: 'dashed' },
+        },
+        formatter: (params) => {
+          const item = params?.[0];
+          if (!item) return '';
+          const idx = item.dataIndex;
+          const rev = Number(revenues[idx] || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+          const orderCount = orders[idx] ?? 0;
+          return `<div style="font-weight:600;margin-bottom:2px;">${dates[idx]}</div><div>$${rev} (${orderCount} ${orderCount === 1 ? 'order' : 'orders'})</div>`;
+        },
+      },
+      xAxis: {
+        type: 'category',
+        data: dates,
+        boundaryGap: false,
+        axisLine: { lineStyle: { color: c.line } },
+        axisTick: { show: false },
+        axisLabel: { color: c.faint, fontSize: 11, hideOverlap: true },
+      },
+      yAxis: {
+        type: 'value',
+        splitNumber: 3,
+        axisLabel: {
+          color: c.faint,
+          fontSize: 11,
+          formatter: (val) => (val >= 1000 ? `$${Math.round(val / 1000)}k` : `$${Math.round(val)}`),
+        },
+        splitLine: { lineStyle: { color: c.line, type: 'dashed' } },
+      },
+      dataZoom: [
+        { type: 'inside', throttle: 50 },
+        {
+          type: 'slider',
+          height: 16,
+          bottom: 6,
+          borderColor: c.line,
+          fillerColor: c.primarySoft,
+          handleStyle: { color: c.primary },
+          textStyle: { color: c.faint, fontSize: 10 },
+        },
+      ],
+      series: [
+        {
+          type: 'line',
+          data: revenues,
+          smooth: false,
+          showSymbol: list.length <= 1,
+          symbolSize: 7,
+          lineStyle: { color: c.primary, width: 2 },
+          itemStyle: { color: c.primary },
+          areaStyle: { color: c.primary, opacity: 0.08 },
+        },
+      ],
+    };
   });
-
-  function formatTick(val) {
-    if (val >= 1000) return '$' + Math.round(val / 1000) + 'k';
-    return '$' + Math.round(val);
-  }
 </script>
 
 <div class="glass-panel chart-panel">
@@ -56,148 +98,49 @@
     </div>
 
     <div class="time-filters">
-      <button
-        type="button"
-        class="filter-btn"
-        class:is-active={timeFilter === '30d'}
-        onclick={() => (timeFilter = '30d')}
-      >
-        30D
-      </button>
-      <button
-        type="button"
-        class="filter-btn"
-        class:is-active={timeFilter === '60d'}
-        onclick={() => (timeFilter = '60d')}
-      >
-        60D
-      </button>
-      <button
-        type="button"
-        class="filter-btn"
-        class:is-active={timeFilter === 'all'}
-        onclick={() => (timeFilter = 'all')}
-      >
-        All Time
-      </button>
+      <button type="button" class="filter-btn" class:is-active={timeFilter === '30d'} onclick={() => (timeFilter = '30d')}>30D</button>
+      <button type="button" class="filter-btn" class:is-active={timeFilter === '60d'} onclick={() => (timeFilter = '60d')}>60D</button>
+      <button type="button" class="filter-btn" class:is-active={timeFilter === 'all'} onclick={() => (timeFilter = 'all')}>All Time</button>
     </div>
   </div>
 
-  <div class="svg-wrapper">
-    <svg viewBox="0 0 {width} {height}" class="chart-svg">
-      <!-- 4 Horizontal Grid lines -->
-      {#each [0, 0.33, 0.66, 1] as frac}
-        {@const y = padding.top + (height - padding.top - padding.bottom) * (1 - frac)}
-        <line
-          x1={padding.left}
-          y1={y}
-          x2={width - padding.right}
-          y2={y}
-          stroke="var(--line)"
-          stroke-dasharray={frac === 0 ? '' : '3,3'}
-        />
-        <text
-          x={padding.left - 8}
-          y={y + 4}
-          text-anchor="end"
-          class="tick-text num"
-        >
-          {formatTick(chartPoints().maxVal * frac)}
-        </text>
-      {/each}
-
-      <!-- Subtle flat area fill (taste-skill: flat tint under line) -->
-      {#if chartPoints().area}
-        <path d={chartPoints().area} fill="var(--primary)" fill-opacity="0.08" />
-      {/if}
-
-      <!-- 2px straight line -->
-      {#if chartPoints().path}
-        <path
-          d={chartPoints().path}
-          fill="none"
-          stroke="var(--primary)"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        />
-      {/if}
-
-      <!-- Hover target bars -->
-      {#each chartPoints().points as pt}
-        <rect
-          x={pt.x - 10}
-          y={padding.top}
-          width="20"
-          height={height - padding.top - padding.bottom}
-          fill="transparent"
-          role="presentation"
-          onmouseenter={() => (hoveredPoint = pt)}
-          onmouseleave={() => (hoveredPoint = null)}
-        />
-      {/each}
-
-      <!-- Single hover dot (taste-skill: only point markers on hover) -->
-      {#if hoveredPoint}
-        <circle
-          cx={hoveredPoint.x}
-          cy={hoveredPoint.y}
-          r="4.5"
-          fill="var(--text)"
-          stroke="var(--surface)"
-          stroke-width="2"
-          role="presentation"
-        />
-      {/if}
-    </svg>
-
-    {#if hoveredPoint}
-      <div
-        class="chart-tooltip"
-        style="left: {(hoveredPoint.x / width) * 100}%; top: {(hoveredPoint.y / height) * 100}%;"
-      >
-        <div class="tooltip-date">{hoveredPoint.date}</div>
-        <div class="tooltip-val num">${Number(hoveredPoint.value).toLocaleString(undefined, { minimumFractionDigits: 2 })}</div>
-        <div class="tooltip-sub">{hoveredPoint.orders} order{hoveredPoint.orders === 1 ? '' : 's'}</div>
-      </div>
-    {/if}
-  </div>
+  <EChart option={chartOption} height="260px" {isDark} />
 </div>
 
 <style>
   .chart-panel {
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
-    height: 100%;
     gap: 16px;
+    height: 100%;
   }
 
   .chart-header {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: space-between;
-    flex-wrap: wrap;
     gap: 12px;
+    flex-wrap: wrap;
   }
 
   .chart-title {
-    font-size: 15px;
+    font-size: 16px;
     font-weight: 600;
     color: var(--text);
   }
 
   .chart-subtitle {
-    font-size: 12px;
+    font-size: 13px;
     color: var(--faint);
+    margin-top: 2px;
   }
 
   .time-filters {
     display: inline-flex;
     background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: var(--r-xs);
     padding: 2px;
+    border-radius: var(--r-xs);
+    border: 1px solid var(--line);
     gap: 2px;
   }
 
@@ -206,10 +149,10 @@
     background: transparent;
     color: var(--muted);
     font-family: var(--font);
-    font-size: 11.5px;
+    font-size: 12.5px;
     font-weight: 500;
     padding: 4px 10px;
-    border-radius: var(--r-xs);
+    border-radius: 3px;
     cursor: pointer;
     transition: background-color 0.15s ease, color 0.15s ease;
   }
@@ -221,52 +164,5 @@
   .filter-btn.is-active {
     background: var(--text);
     color: var(--bg);
-  }
-
-  .svg-wrapper {
-    position: relative;
-    width: 100%;
-  }
-
-  .chart-svg {
-    width: 100%;
-    height: auto;
-    overflow: visible;
-  }
-
-  .tick-text {
-    font-size: 11px;
-    fill: var(--faint);
-    font-family: var(--font);
-  }
-
-  .chart-tooltip {
-    position: absolute;
-    transform: translate(-50%, -120%);
-    background: var(--surface);
-    color: var(--text);
-    border: 1px solid var(--line);
-    padding: 6px 10px;
-    border-radius: var(--r-xs);
-    font-size: 11.5px;
-    pointer-events: none;
-    white-space: nowrap;
-    z-index: 10;
-  }
-
-  .tooltip-date {
-    font-size: 10.5px;
-    color: var(--faint);
-  }
-
-  .tooltip-val {
-    font-weight: 600;
-    font-size: 12.5px;
-    color: var(--text);
-  }
-
-  .tooltip-sub {
-    font-size: 10.5px;
-    color: var(--faint);
   }
 </style>

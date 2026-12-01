@@ -18,9 +18,6 @@ __pycache__/
 *.duckdb
 *.duckdb.wal
 
-# Retain static marts for frontend demo builds
-!dashboard/public/data/
-
 # Node / Frontend build artifacts
 node_modules/
 dist/
@@ -32,3 +29,6 @@ dashboard/dist/
 .DS_Store
 .vscode/
 .idea/
+
+# Local git worktrees
+.worktrees/
