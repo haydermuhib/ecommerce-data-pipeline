@@ -47,22 +47,54 @@ async function buildMockEnv({ loginLimitOk = true, dataLimitOk = true } = {}) {
         const data = objects.get(key);
         if (!data) return null;
 
+        const etag = `"etag-${key}"`;
+        const ifNoneMatch = options.onlyIf?.get?.('If-None-Match');
+        if (ifNoneMatch && ifNoneMatch === etag) {
+          return {
+            size: data.length,
+            httpEtag: etag,
+            writeHttpMetadata: (headers) => headers.set('Content-Type', 'application/vnd.apache.parquet'),
+          };
+        }
+        const ifMatch = options.onlyIf?.get?.('If-Match');
+        if (ifMatch && ifMatch !== etag) {
+          return {
+            size: data.length,
+            httpEtag: etag,
+            writeHttpMetadata: (headers) => headers.set('Content-Type', 'application/vnd.apache.parquet'),
+          };
+        }
+
         const rangeHeader = options.range?.get?.('Range');
         if (rangeHeader && rangeHeader.startsWith('bytes=')) {
+          if (rangeHeader.startsWith('bytes=-')) {
+            const suffix = Number(rangeHeader.slice('bytes=-'.length));
+            if (!Number.isFinite(suffix) || suffix <= 0) {
+              throw new Error('The requested range is not satisfiable (10039)');
+            }
+            const length = Math.min(suffix, data.length);
+            const slice = data.slice(data.length - length);
+            return {
+              body: new Response(slice).body,
+              size: data.length,
+              httpEtag: etag,
+              range: { suffix },
+              writeHttpMetadata: (headers) => headers.set('Content-Type', 'application/vnd.apache.parquet'),
+            };
+          }
+
           const [startStr, endStr] = rangeHeader.replace('bytes=', '').split('-');
           const start = Number(startStr);
           const end = endStr ? Math.min(Number(endStr), data.length - 1) : data.length - 1;
           if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= data.length || end < start) {
-            const err = new Error('InvalidRange');
-            err.httpStatus = 416;
-            throw err;
+            throw new Error('The requested range is not satisfiable (10039)');
           }
           const slice = data.slice(start, end + 1);
           // Cloudflare R2 sets object.size to the full object length and object.range to the resolved slice.
           return {
             body: new Response(slice).body,
             size: data.length,
-            httpEtag: `"etag-${key}"`,
+            httpEtag: etag,
             range: { offset: start, length: slice.length },
             writeHttpMetadata: (headers) => headers.set('Content-Type', 'application/vnd.apache.parquet'),
           };
@@ -71,7 +103,7 @@ async function buildMockEnv({ loginLimitOk = true, dataLimitOk = true } = {}) {
         return {
           body: new Response(data).body,
           size: data.length,
-          httpEtag: `"etag-${key}"`,
+          httpEtag: etag,
           writeHttpMetadata: (headers) => headers.set('Content-Type', 'application/vnd.apache.parquet'),
         };
       },
@@ -223,7 +255,7 @@ test('analyst receives masked analyst tier while admin receives unmasked admin t
   assert.equal(await adminOrders.text(), 'ADMIN_UNMASKED_ORDERS');
 });
 
-test('Range request returns 206 Partial Content with Content-Range and Content-Length headers', async () => {
+test('Range request returns 206 Partial Content for offset, suffix, and 416 on unsatisfiable ranges', async () => {
   const env = await buildMockEnv();
   const adminLogin = await (await loginAs(env, 'admin', 'admin-pass')).json();
 
@@ -241,6 +273,20 @@ test('Range request returns 206 Partial Content with Content-Range and Content-L
   assert.equal(rangeRes.headers.get('Content-Length'), '5');
   assert.equal(await rangeRes.text(), 'ADMIN');
 
+  const suffixRes = await worker.fetch(
+    new Request('https://gateway.example/marts/fct_orders.parquet', {
+      headers: {
+        Authorization: `Bearer ${adminLogin.token}`,
+        Range: 'bytes=-5',
+      },
+    }),
+    env
+  );
+  assert.equal(suffixRes.status, 206);
+  assert.equal(suffixRes.headers.get('Content-Range'), 'bytes 16-20/21');
+  assert.equal(suffixRes.headers.get('Content-Length'), '5');
+  assert.equal(await suffixRes.text(), 'RDERS');
+
   const invalidRangeRes = await worker.fetch(
     new Request('https://gateway.example/marts/fct_orders.parquet', {
       headers: {
@@ -251,6 +297,66 @@ test('Range request returns 206 Partial Content with Content-Range and Content-L
     env
   );
   assert.equal(invalidRangeRes.status, 416);
+
+  const customErrorEnv = await buildMockEnv();
+  customErrorEnv.MARTS_BUCKET.get = async () => {
+    throw new Error('Range not satisfiable');
+  };
+  const notSatisfiableRes = await worker.fetch(
+    new Request('https://gateway.example/marts/fct_orders.parquet', {
+      headers: {
+        Authorization: `Bearer ${adminLogin.token}`,
+        Range: 'bytes=0-4',
+      },
+    }),
+    customErrorEnv
+  );
+  assert.equal(notSatisfiableRes.status, 416);
+});
+
+test('conditional onlyIf GET returns 304 and 412 without body', async () => {
+  const env = await buildMockEnv();
+  const adminLogin = await (await loginAs(env, 'admin', 'admin-pass')).json();
+
+  const notModifiedRes = await worker.fetch(
+    new Request('https://gateway.example/marts/fct_orders.parquet', {
+      headers: {
+        Authorization: `Bearer ${adminLogin.token}`,
+        'If-None-Match': '"etag-marts/admin/fct_orders.parquet"',
+      },
+    }),
+    env
+  );
+  assert.equal(notModifiedRes.status, 304);
+  assert.equal(await notModifiedRes.text(), '');
+
+  const preconditionFailedRes = await worker.fetch(
+    new Request('https://gateway.example/marts/fct_orders.parquet', {
+      headers: {
+        Authorization: `Bearer ${adminLogin.token}`,
+        'If-Match': '"stale-etag"',
+      },
+    }),
+    env
+  );
+  assert.equal(preconditionFailedRes.status, 412);
+  assert.equal(await preconditionFailedRes.text(), '');
+});
+
+test('misconfigured AUTH_USERS_JSON or JWT_SIGNING_SECRET returns structured 500 with CORS headers', async () => {
+  const badUsersEnv = await buildMockEnv();
+  badUsersEnv.AUTH_USERS_JSON = '{invalid-json';
+  const badUsersRes = await loginAs(badUsersEnv, 'admin', 'admin-pass');
+  assert.equal(badUsersRes.status, 500);
+  assert.equal(badUsersRes.headers.get('Access-Control-Allow-Origin'), 'https://haydermuhib.github.io');
+  assert.deepEqual(await badUsersRes.json(), { error: 'Authentication service misconfigured.' });
+
+  const missingSecretEnv = await buildMockEnv();
+  missingSecretEnv.JWT_SIGNING_SECRET = '';
+  const missingSecretRes = await loginAs(missingSecretEnv, 'admin', 'admin-pass');
+  assert.equal(missingSecretRes.status, 500);
+  assert.equal(missingSecretRes.headers.get('Access-Control-Allow-Origin'), 'https://haydermuhib.github.io');
+  assert.deepEqual(await missingSecretRes.json(), { error: 'Authentication service misconfigured.' });
 });
 
 test('HEAD, unknown mart 404, and data rate limit 429 behave as expected', async () => {

@@ -6,7 +6,9 @@ function bytesToHex(bytes) {
 }
 
 function hexToBytes(hex) {
-  if (!hex || hex.length % 2 !== 0) return new Uint8Array(0);
+  if (!hex || hex.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(hex)) {
+    return new Uint8Array(0);
+  }
   const out = new Uint8Array(hex.length / 2);
   for (let i = 0; i < out.length; i++) {
     out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);

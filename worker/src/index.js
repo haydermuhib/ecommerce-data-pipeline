@@ -96,20 +96,28 @@ export default {
 
       const username = String(payload?.username || '').trim();
       const password = String(payload?.password || '');
-      const users = JSON.parse(env.AUTH_USERS_JSON || '{}');
-      const userRecord = Object.hasOwn(users, username) ? users[username] : null;
+      let users;
+      try {
+        users = JSON.parse(env.AUTH_USERS_JSON || '{}');
+      } catch {
+        return jsonResponse({ error: 'Authentication service misconfigured.' }, 500, corsHeaders);
+      }
 
+      const userRecord = Object.hasOwn(users, username) ? users[username] : null;
       const valid = await verifyPassword(password, userRecord);
       if (!valid) {
         return jsonResponse({ error: 'Invalid username or password.' }, 401, corsHeaders);
       }
 
-      const { token, expiresAt } = await signJwt(
-        { sub: username, role: userRecord.role },
-        env.JWT_SIGNING_SECRET
-      );
-
-      return jsonResponse({ token, username, role: userRecord.role, expiresAt }, 200, corsHeaders);
+      try {
+        const { token, expiresAt } = await signJwt(
+          { sub: username, role: userRecord.role },
+          env.JWT_SIGNING_SECRET
+        );
+        return jsonResponse({ token, username, role: userRecord.role, expiresAt }, 200, corsHeaders);
+      } catch {
+        return jsonResponse({ error: 'Authentication service misconfigured.' }, 500, corsHeaders);
+      }
     }
 
     if (path === '/auth/me' && request.method === 'GET') {
@@ -187,8 +195,12 @@ export default {
         let status = 200;
         if (object.range) {
           status = 206;
-          const start = object.range.offset ?? 0;
-          const length = object.range.length ?? object.size;
+          const length =
+            object.range.length ??
+            (object.range.suffix != null ? Math.min(object.range.suffix, object.size) : object.size);
+          const start =
+            object.range.offset ??
+            (object.range.suffix != null ? Math.max(0, object.size - length) : 0);
           const end = start + length - 1;
           headers.set('Content-Range', `bytes ${start}-${end}/${object.size}`);
           headers.set('Content-Length', String(length));
@@ -198,7 +210,13 @@ export default {
 
         return new Response(object.body, { status, headers });
       } catch (err) {
-        if (err?.httpStatus === 416 || String(err?.message).includes('InvalidRange')) {
+        const msg = String(err?.message || err || '');
+        if (
+          err?.httpStatus === 416 ||
+          msg.includes('InvalidRange') ||
+          msg.includes('10039') ||
+          msg.toLowerCase().includes('not satisfiable')
+        ) {
           return jsonResponse({ error: 'Requested byte range is invalid.' }, 416, corsHeaders);
         }
         return jsonResponse({ error: 'Storage read failure.' }, 500, corsHeaders);
