@@ -135,8 +135,8 @@
             <td>
               <span class="cohort-tag num">{c.acquisition_cohort}</span>
             </td>
-            <td>{formatDate(c.first_order_timestamp)}</td>
-            <td>{formatDate(c.last_order_timestamp)}</td>
+            <td>{formatDate(c.first_order_date ?? c.first_order_timestamp)}</td>
+            <td>{formatDate(c.last_order_date ?? c.last_order_timestamp)}</td>
             <td style="text-align: right;" class="num font-semibold">{c.lifetime_orders}</td>
             <td style="text-align: right;" class="num font-semibold">{formatCurrency(c.lifetime_spend)}</td>
           </tr>

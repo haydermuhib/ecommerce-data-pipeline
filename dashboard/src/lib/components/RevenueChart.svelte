@@ -12,11 +12,33 @@
     return data;
   });
 
+  function formatIsoDate(val) {
+    if (val === null || val === undefined || val === '') return '';
+    if (typeof val === 'number' || /^\d+$/.test(String(val))) {
+      const ms = Number(val);
+      const parsed = new Date(ms);
+      if (!Number.isNaN(parsed.getTime())) {
+        return parsed.toISOString().slice(0, 10);
+      }
+    }
+    if (val instanceof Date && !Number.isNaN(val.getTime())) {
+      return val.toISOString().slice(0, 10);
+    }
+    return String(val).slice(0, 10);
+  }
+
+  function formatAxisDate(isoStr) {
+    if (!isoStr || isoStr.length < 10) return isoStr;
+    const d = new Date(`${isoStr}T00:00:00Z`);
+    if (Number.isNaN(d.getTime())) return isoStr;
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  }
+
   let chartOption = $derived.by(() => {
     void isDark;
     const c = readChartColors();
     const list = filteredData;
-    const dates = list.map((d) => String(d.order_date).slice(0, 10));
+    const dates = list.map((d) => formatIsoDate(d.order_date));
     const revenues = list.map((d) => Number(d.gross_revenue) || 0);
     const orders = list.map((d) => Number(d.total_orders) || 0);
 
@@ -50,7 +72,12 @@
         boundaryGap: false,
         axisLine: { lineStyle: { color: c.line } },
         axisTick: { show: false },
-        axisLabel: { color: c.faint, fontSize: 11, hideOverlap: true },
+        axisLabel: {
+          color: c.faint,
+          fontSize: 11,
+          hideOverlap: true,
+          formatter: (val) => formatAxisDate(val),
+        },
       },
       yAxis: {
         type: 'value',
@@ -69,7 +96,7 @@
           height: 16,
           bottom: 6,
           borderColor: c.line,
-          fillerColor: c.primarySoft,
+          fillerColor: isDark ? 'rgba(56, 189, 248, 0.14)' : 'rgba(2, 132, 199, 0.14)',
           handleStyle: { color: c.primary },
           textStyle: { color: c.faint, fontSize: 10 },
         },

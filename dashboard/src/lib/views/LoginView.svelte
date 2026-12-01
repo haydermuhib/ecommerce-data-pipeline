@@ -54,9 +54,11 @@
     </div>
 
     <form class="login-form" onsubmit={handleSubmit}>
-      <label class="field">
+      <label class="field" for="login-username">
         <span class="field-label">Username</span>
         <input
+          id="login-username"
+          name="username"
           type="text"
           class="field-input"
           autocomplete="username"
@@ -67,9 +69,11 @@
         />
       </label>
 
-      <label class="field">
+      <label class="field" for="login-password">
         <span class="field-label">Password</span>
         <input
+          id="login-password"
+          name="password"
           type="password"
           class="field-input"
           autocomplete="current-password"
