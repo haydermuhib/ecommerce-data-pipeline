@@ -20,33 +20,50 @@ PSEUDONYM_LAST_NAMES = [
 PSEUDONYM_DOMAINS = ["gmail.com", "outlook.com", "yahoo.com", "icloud.com"]
 
 
+MASKED_EMAIL_SQL = """
+CASE
+    WHEN customer_email IS NOT NULL AND position('@' IN customer_email) > 1 THEN
+        substr(customer_email, 1, 1) || '***@' || split_part(customer_email, '@', 2)
+    ELSE '***'
+END
+""".strip()
+
+
 def build_analytical_marts(
     raw_json_path: str = "data/raw/shopify_orders.json",
     output_dir: str = "data/marts",
 ) -> dict[str, Any]:
-    """Transform raw Shopify orders JSON into Kimball dimensional Parquet marts.
+    """Transform raw Shopify orders JSON into tiered Kimball Parquet marts.
+
+    Exports three governance tiers under output_dir:
+    - shared/: pre-aggregated commercial and cohort retention marts
+    - analyst/: row-level fact and customer tables with masked emails
+    - admin/: full unmasked fact and customer tables
 
     Args:
         raw_json_path: Path to the cached raw Shopify orders JSON file.
-        output_dir: Directory to save exported Parquet files.
+        output_dir: Root directory to save tiered Parquet subdirectories.
 
     Returns:
         Summary metrics dictionary including total_orders count.
     """
-    os.makedirs(output_dir, exist_ok=True)
+    shared_dir = os.path.join(output_dir, "shared")
+    analyst_dir = os.path.join(output_dir, "analyst")
+    admin_dir = os.path.join(output_dir, "admin")
+    for tier_dir in (shared_dir, analyst_dir, admin_dir):
+        os.makedirs(tier_dir, exist_ok=True)
+
     con = duckdb.connect(database=":memory:")
 
     try:
-        # Register deterministic pseudonym lookup table for masked PII
         con.execute(f"""
-            CREATE OR REPLACE TEMPORARY TABLE name_lookup AS 
-            SELECT 
+            CREATE OR REPLACE TEMPORARY TABLE name_lookup AS
+            SELECT
                 {PSEUDONYM_FIRST_NAMES} AS first_names,
                 {PSEUDONYM_LAST_NAMES} AS last_names,
                 {PSEUDONYM_DOMAINS} AS domains;
         """)
 
-        # 1. Staging table using DuckDB JSON reader with explicit schema and transaction timestamps
         con.execute(f"""
             CREATE OR REPLACE TABLE stg_orders AS
             WITH raw_orders AS (
@@ -82,7 +99,7 @@ def build_analytical_marts(
                 o.total_amount,
                 o.financial_status,
                 o.customer_id,
-                CASE 
+                CASE
                     WHEN o.raw_email IS NOT NULL AND length(trim(o.raw_email)) > 0 THEN o.raw_email
                     WHEN o.customer_id IS NOT NULL THEN
                         lower(list_element(n.first_names, CAST(1 + abs(hash(o.customer_id)) % len(n.first_names) AS BIGINT))) || '.' ||
@@ -95,10 +112,10 @@ def build_analytical_marts(
             CROSS JOIN name_lookup n;
         """)
 
-        # 2. Fact table: fct_orders
+        # Admin tier: full unmasked fct_orders and dim_customers
         con.execute(f"""
             COPY (
-                SELECT 
+                SELECT
                     order_id,
                     order_timestamp,
                     order_month,
@@ -109,10 +126,9 @@ def build_analytical_marts(
                     CASE WHEN financial_status = 'paid' THEN total_amount ELSE 0.0 END AS net_revenue
                 FROM stg_orders
                 ORDER BY order_timestamp
-            ) TO '{output_dir}/fct_orders.parquet' (FORMAT PARQUET);
+            ) TO '{admin_dir}/fct_orders.parquet' (FORMAT PARQUET);
         """)
 
-        # 3. Dimension table: dim_customers
         con.execute(f"""
             COPY (
                 SELECT
@@ -125,14 +141,46 @@ def build_analytical_marts(
                     SUM(CASE WHEN financial_status = 'paid' THEN total_amount ELSE 0.0 END) AS lifetime_spend
                 FROM stg_orders
                 GROUP BY customer_id, customer_email
-            ) TO '{output_dir}/dim_customers.parquet' (FORMAT PARQUET);
+            ) TO '{admin_dir}/dim_customers.parquet' (FORMAT PARQUET);
         """)
 
-        # 4. Mart: Customer Cohort Retention Matrix
+        # Analyst tier: masked emails with stable customer_id keys
+        con.execute(f"""
+            COPY (
+                SELECT
+                    order_id,
+                    order_timestamp,
+                    order_month,
+                    customer_id,
+                    {MASKED_EMAIL_SQL} AS customer_email,
+                    total_amount,
+                    financial_status,
+                    CASE WHEN financial_status = 'paid' THEN total_amount ELSE 0.0 END AS net_revenue
+                FROM stg_orders
+                ORDER BY order_timestamp
+            ) TO '{analyst_dir}/fct_orders.parquet' (FORMAT PARQUET);
+        """)
+
+        con.execute(f"""
+            COPY (
+                SELECT
+                    customer_id,
+                    {MASKED_EMAIL_SQL} AS customer_email,
+                    MIN(order_timestamp) AS first_order_date,
+                    strftime(MIN(order_timestamp), '%Y-%m') AS acquisition_cohort,
+                    MAX(order_timestamp) AS last_order_date,
+                    COUNT(order_id) AS lifetime_orders,
+                    SUM(CASE WHEN financial_status = 'paid' THEN total_amount ELSE 0.0 END) AS lifetime_spend
+                FROM stg_orders
+                GROUP BY customer_id, customer_email
+            ) TO '{analyst_dir}/dim_customers.parquet' (FORMAT PARQUET);
+        """)
+
+        # Shared tier: aggregated marts accessible across viewer, analyst, and admin
         con.execute(f"""
             COPY (
                 WITH customer_first_order AS (
-                    SELECT 
+                    SELECT
                         customer_id,
                         strftime(MIN(order_timestamp), '%Y-%m') AS cohort_month
                     FROM stg_orders
@@ -162,10 +210,9 @@ def build_analytical_marts(
                 JOIN cohort_sizes s ON a.cohort_month = s.cohort_month
                 GROUP BY a.cohort_month, s.cohort_size, a.month_number
                 ORDER BY a.cohort_month, a.month_number
-            ) TO '{output_dir}/mart_cohort_retention.parquet' (FORMAT PARQUET);
+            ) TO '{shared_dir}/mart_cohort_retention.parquet' (FORMAT PARQUET);
         """)
 
-        # 5. Mart: Daily Commercial Overview
         con.execute(f"""
             COPY (
                 SELECT
@@ -178,7 +225,7 @@ def build_analytical_marts(
                 FROM stg_orders
                 GROUP BY CAST(order_timestamp AS DATE)
                 ORDER BY order_date
-            ) TO '{output_dir}/mart_commercial_overview.parquet' (FORMAT PARQUET);
+            ) TO '{shared_dir}/mart_commercial_overview.parquet' (FORMAT PARQUET);
         """)
 
         total_orders = con.execute("SELECT COUNT(*) FROM stg_orders").fetchone()[0]
