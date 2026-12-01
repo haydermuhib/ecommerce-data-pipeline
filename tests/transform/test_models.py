@@ -184,3 +184,46 @@ def test_build_analytical_marts_default_parameters(monkeypatch, tmp_path):
     assert (tmp_path / "data" / "marts" / "admin" / "fct_orders.parquet").exists()
     assert (tmp_path / "data" / "marts" / "admin" / "dim_customers.parquet").exists()
 
+
+def test_analyst_email_masking_fallback_for_invalid_emails(tmp_path):
+    raw_file = tmp_path / "orders.json"
+    orders = [
+        {
+            "id": 301,
+            "created_at": "2024-03-01T08:00:00Z",
+            "total_price": "10.00",
+            "financial_status": "paid",
+            "customer": {"id": 11, "email": "no-at-sign"},
+            "line_items": [],
+        },
+        {
+            "id": 302,
+            "created_at": "2024-03-02T08:00:00Z",
+            "total_price": "20.00",
+            "financial_status": "paid",
+            "customer": {"id": 12, "email": "@example.com"},
+            "line_items": [],
+        },
+    ]
+    with open(raw_file, "w", encoding="utf-8") as f:
+        json.dump(orders, f)
+
+    output_dir = tmp_path / "marts"
+    build_analytical_marts(raw_json_path=str(raw_file), output_dir=str(output_dir))
+
+    con = duckdb.connect()
+    analyst_orders = con.execute(
+        f"SELECT order_id, customer_email FROM read_parquet('{output_dir / 'analyst' / 'fct_orders.parquet'}') ORDER BY order_id"
+    ).fetchall()
+    analyst_customers = con.execute(
+        f"SELECT customer_id, customer_email FROM read_parquet('{output_dir / 'analyst' / 'dim_customers.parquet'}') ORDER BY customer_id"
+    ).fetchall()
+    admin_orders = con.execute(
+        f"SELECT order_id, customer_email FROM read_parquet('{output_dir / 'admin' / 'fct_orders.parquet'}') ORDER BY order_id"
+    ).fetchall()
+    con.close()
+
+    assert analyst_orders == [(301, "***"), (302, "***")]
+    assert analyst_customers == [(11, "***"), (12, "***")]
+    assert admin_orders == [(301, "no-at-sign"), (302, "@example.com")]
+

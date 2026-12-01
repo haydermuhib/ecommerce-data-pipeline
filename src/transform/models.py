@@ -22,8 +22,8 @@ PSEUDONYM_DOMAINS = ["gmail.com", "outlook.com", "yahoo.com", "icloud.com"]
 
 MASKED_EMAIL_SQL = """
 CASE
-    WHEN customer_email IS NOT NULL AND position('@' IN customer_email) > 1 THEN
-        substr(customer_email, 1, 1) || '***@' || split_part(customer_email, '@', 2)
+    WHEN s.customer_email IS NOT NULL AND position('@' IN s.customer_email) > 1 THEN
+        substr(s.customer_email, 1, 1) || '***@' || split_part(s.customer_email, '@', 2)
     ELSE '***'
 END
 """.strip()
@@ -112,69 +112,41 @@ def build_analytical_marts(
             CROSS JOIN name_lookup n;
         """)
 
-        # Admin tier: full unmasked fct_orders and dim_customers
-        con.execute(f"""
-            COPY (
-                SELECT
-                    order_id,
-                    order_timestamp,
-                    order_month,
-                    customer_id,
-                    customer_email,
-                    total_amount,
-                    financial_status,
-                    CASE WHEN financial_status = 'paid' THEN total_amount ELSE 0.0 END AS net_revenue
-                FROM stg_orders
-                ORDER BY order_timestamp
-            ) TO '{admin_dir}/fct_orders.parquet' (FORMAT PARQUET);
-        """)
+        # Admin and analyst tiers share query structure, differing only in email masking
+        for tier_dir, email_expr in (
+            (admin_dir, "s.customer_email"),
+            (analyst_dir, f"{MASKED_EMAIL_SQL} AS customer_email"),
+        ):
+            con.execute(f"""
+                COPY (
+                    SELECT
+                        s.order_id,
+                        s.order_timestamp,
+                        s.order_month,
+                        s.customer_id,
+                        {email_expr},
+                        s.total_amount,
+                        s.financial_status,
+                        CASE WHEN s.financial_status = 'paid' THEN s.total_amount ELSE 0.0 END AS net_revenue
+                    FROM stg_orders s
+                    ORDER BY s.order_timestamp
+                ) TO '{tier_dir}/fct_orders.parquet' (FORMAT PARQUET);
+            """)
 
-        con.execute(f"""
-            COPY (
-                SELECT
-                    customer_id,
-                    customer_email,
-                    MIN(order_timestamp) AS first_order_date,
-                    strftime(MIN(order_timestamp), '%Y-%m') AS acquisition_cohort,
-                    MAX(order_timestamp) AS last_order_date,
-                    COUNT(order_id) AS lifetime_orders,
-                    SUM(CASE WHEN financial_status = 'paid' THEN total_amount ELSE 0.0 END) AS lifetime_spend
-                FROM stg_orders
-                GROUP BY customer_id, customer_email
-            ) TO '{admin_dir}/dim_customers.parquet' (FORMAT PARQUET);
-        """)
-
-        # Analyst tier: masked emails with stable customer_id keys
-        con.execute(f"""
-            COPY (
-                SELECT
-                    order_id,
-                    order_timestamp,
-                    order_month,
-                    customer_id,
-                    {MASKED_EMAIL_SQL} AS customer_email,
-                    total_amount,
-                    financial_status,
-                    CASE WHEN financial_status = 'paid' THEN total_amount ELSE 0.0 END AS net_revenue
-                FROM stg_orders
-                ORDER BY order_timestamp
-            ) TO '{analyst_dir}/fct_orders.parquet' (FORMAT PARQUET);
-        """)
-
-        con.execute(f"""
-            COPY (
-                SELECT
-                    customer_id,
-                    {MASKED_EMAIL_SQL} AS customer_email,
-                    MIN(order_timestamp) AS first_order_date,
-                    strftime(MIN(order_timestamp), '%Y-%m') AS acquisition_cohort,
-                    MAX(order_timestamp) AS last_order_date,
-                    COUNT(order_id) AS lifetime_orders,
-                    SUM(CASE WHEN financial_status = 'paid' THEN total_amount ELSE 0.0 END) AS lifetime_spend
-                FROM stg_orders
-                GROUP BY customer_id, customer_email
-            ) TO '{analyst_dir}/dim_customers.parquet' (FORMAT PARQUET);
-        """)
+            con.execute(f"""
+                COPY (
+                    SELECT
+                        s.customer_id,
+                        {email_expr},
+                        MIN(s.order_timestamp) AS first_order_date,
+                        strftime(MIN(s.order_timestamp), '%Y-%m') AS acquisition_cohort,
+                        MAX(s.order_timestamp) AS last_order_date,
+                        COUNT(s.order_id) AS lifetime_orders,
+                        SUM(CASE WHEN s.financial_status = 'paid' THEN s.total_amount ELSE 0.0 END) AS lifetime_spend
+                    FROM stg_orders s
+                    GROUP BY s.customer_id, s.customer_email
+                ) TO '{tier_dir}/dim_customers.parquet' (FORMAT PARQUET);
+            """)
 
         # Shared tier: aggregated marts accessible across viewer, analyst, and admin
         con.execute(f"""
