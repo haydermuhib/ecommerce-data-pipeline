@@ -54,6 +54,9 @@ export async function loginWithCredentials(username, password) {
     err.status = res.status;
     throw err;
   }
+  if (!payload?.token || !payload?.role || !payload?.expiresAt) {
+    throw new Error('Authentication server returned an invalid session payload.');
+  }
 
   sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(payload));
   return payload;

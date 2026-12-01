@@ -25,27 +25,36 @@ let workerInstance = null;
 let activeSessionKey = null;
 let initPromise = null;
 let initPromiseKey = null;
+let initGeneration = 0;
+
+async function closeResources(targetConn, targetDb, targetWorker) {
+  if (targetConn) {
+    await targetConn.close().catch(() => {});
+  }
+  if (targetDb) {
+    await targetDb.terminate().catch(() => {});
+  }
+  if (targetWorker) {
+    targetWorker.terminate();
+  }
+}
 
 async function teardownDuckDB() {
+  const prevConn = conn;
+  const prevDb = db;
+  const prevWorker = workerInstance;
   activeSessionKey = null;
-  if (conn) {
-    await conn.close().catch(() => {});
-    conn = null;
-  }
-  if (db) {
-    await db.terminate().catch(() => {});
-    db = null;
-  }
-  if (workerInstance) {
-    workerInstance.terminate();
-    workerInstance = null;
-  }
+  conn = null;
+  db = null;
+  workerInstance = null;
+  await closeResources(prevConn, prevDb, prevWorker);
 }
 
 /**
  * Close the active DuckDB connection and terminate the Web Worker instance.
  */
 export async function resetDuckDB() {
+  initGeneration += 1;
   initPromise = null;
   initPromiseKey = null;
   await teardownDuckDB();
@@ -67,20 +76,36 @@ export async function initDuckDB(token, role) {
     return initPromise;
   }
 
+  const myGen = ++initGeneration;
+
+  const ensureCurrentGeneration = () => {
+    if (myGen !== initGeneration) {
+      throw new Error('DuckDB initialization superseded.');
+    }
+  };
+
   const currentPromise = (async () => {
-    await teardownDuckDB();
+    let localWorker = null;
+    let localDb = null;
+    let localConn = null;
 
     try {
+      await teardownDuckDB();
+      ensureCurrentGeneration();
+
       const bundle = await duckdb.selectBundle(MANUAL_BUNDLES);
-      workerInstance = new Worker(bundle.mainWorker);
+      ensureCurrentGeneration();
+
+      localWorker = new Worker(bundle.mainWorker);
       const logger = new duckdb.ConsoleLogger();
-      db = new duckdb.AsyncDuckDB(logger, workerInstance);
+      localDb = new duckdb.AsyncDuckDB(logger, localWorker);
 
       const mainModuleUrl = new URL(bundle.mainModule, window.location.href).href;
       const pthreadUrl = bundle.pthreadWorker
         ? new URL(bundle.pthreadWorker, window.location.href).href
         : null;
-      await db.instantiate(mainModuleUrl, pthreadUrl);
+      await localDb.instantiate(mainModuleUrl, pthreadUrl);
+      ensureCurrentGeneration();
 
       const files = ROLE_MARTS[role] || ROLE_MARTS.viewer;
       const apiBase = getApiBaseUrl();
@@ -89,26 +114,37 @@ export async function initDuckDB(token, role) {
         const res = await fetch(`${apiBase}/marts/${file}`, {
           headers: { Authorization: `Bearer ${token}` },
         });
+        ensureCurrentGeneration();
+
         if (!res.ok) {
           const err = new Error(`Failed to load ${file} (${res.status})`);
           err.status = res.status;
           throw err;
         }
         const buffer = await res.arrayBuffer();
-        await db.registerFileBuffer(file, new Uint8Array(buffer));
+        ensureCurrentGeneration();
+
+        await localDb.registerFileBuffer(file, new Uint8Array(buffer));
+        ensureCurrentGeneration();
       }
 
-      conn = await db.connect();
+      localConn = await localDb.connect();
+      ensureCurrentGeneration();
 
       for (const file of files) {
         const viewName = file.replace('.parquet', '');
-        await conn.query(`CREATE OR REPLACE VIEW ${viewName} AS SELECT * FROM '${file}';`);
+        await localConn.query(`CREATE OR REPLACE VIEW ${viewName} AS SELECT * FROM '${file}';`);
+        ensureCurrentGeneration();
       }
 
+      ensureCurrentGeneration();
+      workerInstance = localWorker;
+      db = localDb;
+      conn = localConn;
       activeSessionKey = sessionKey;
-      return conn;
+      return localConn;
     } catch (err) {
-      await teardownDuckDB();
+      await closeResources(localConn, localDb, localWorker);
       throw err;
     } finally {
       if (initPromise === currentPromise) {
