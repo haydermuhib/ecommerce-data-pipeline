@@ -111,12 +111,14 @@ def build_analytical_marts(
             WITH unnested_items AS (
                 SELECT
                     order_id,
+                    order_month,
                     financial_status,
                     UNNEST(line_items) AS item
                 FROM raw_orders_staged
             )
             SELECT
                 order_id,
+                order_month,
                 financial_status,
                 COALESCE(
                     TRY_CAST(json_extract_string(item, '$.product_id') AS BIGINT),
@@ -321,6 +323,7 @@ def build_analytical_marts(
             COPY (
                 WITH product_agg AS (
                     SELECT
+                        order_month,
                         product_id,
                         product_title,
                         CAST(SUM(quantity) AS BIGINT) AS units_sold,
@@ -329,32 +332,35 @@ def build_analytical_marts(
                         ROUND(SUM(unit_price * quantity) / NULLIF(SUM(quantity), 0), 2) AS avg_unit_price
                     FROM stg_order_items
                     WHERE financial_status = 'paid'
-                    GROUP BY product_id, product_title
+                    GROUP BY order_month, product_id, product_title
                 )
                 SELECT
+                    order_month,
                     product_id,
                     product_title,
                     units_sold,
                     order_count,
                     gross_revenue,
                     avg_unit_price,
-                    ROUND(100.0 * gross_revenue / NULLIF(SUM(gross_revenue) OVER (), 0), 2) AS revenue_share_pct,
+                    ROUND(100.0 * gross_revenue / NULLIF(SUM(gross_revenue) OVER (PARTITION BY order_month), 0), 2) AS revenue_share_pct,
                     ROUND(
                         100.0 * SUM(gross_revenue) OVER (
+                            PARTITION BY order_month
                             ORDER BY gross_revenue DESC, units_sold DESC, product_id ASC, product_title ASC
                             ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
-                        ) / NULLIF(SUM(gross_revenue) OVER (), 0),
+                        ) / NULLIF(SUM(gross_revenue) OVER (PARTITION BY order_month), 0),
                         2
                     ) AS cumulative_revenue_pct,
                     CAST({cfg.pareto_focus_pct} AS INTEGER) AS pareto_focus_pct
                 FROM product_agg
-                ORDER BY gross_revenue DESC, units_sold DESC, product_id ASC, product_title ASC
+                ORDER BY order_month ASC, gross_revenue DESC, units_sold DESC, product_id ASC, product_title ASC
             ) TO '{shared_dir}/mart_product_performance.parquet' (FORMAT PARQUET);
         """)
 
         con.execute(f"""
             COPY (
                 SELECT
+                    order_month,
                     transit_days,
                     COUNT(order_id) AS order_count,
                     ROUND(SUM(CASE WHEN financial_status = 'paid' THEN total_amount ELSE 0.0 END), 2) AS gross_revenue,
@@ -362,25 +368,27 @@ def build_analytical_marts(
                     (transit_days > {cfg.sla_threshold_days}) AS is_sla_breach
                 FROM stg_orders
                 WHERE transit_days IS NOT NULL
-                GROUP BY transit_days
-                ORDER BY transit_days ASC
+                GROUP BY order_month, transit_days
+                ORDER BY order_month ASC, transit_days ASC
             ) TO '{shared_dir}/mart_fulfillment_sla.parquet' (FORMAT PARQUET);
         """)
 
         con.execute(f"""
             COPY (
                 SELECT
+                    order_month,
                     province,
                     province_code,
                     COUNT(order_id) AS total_orders,
                     COUNT(transit_days) AS tracked_orders,
+                    COALESCE(SUM(transit_days), 0) AS transit_days_sum,
                     ROUND(SUM(CASE WHEN financial_status = 'paid' THEN total_amount ELSE 0.0 END), 2) AS gross_revenue,
                     ROUND(AVG(transit_days), 2) AS avg_transit_days,
                     SUM(CASE WHEN transit_days IS NOT NULL AND transit_days > {cfg.sla_threshold_days} THEN 1 ELSE 0 END) AS sla_breach_orders,
                     CAST({cfg.sla_threshold_days} AS INTEGER) AS sla_threshold_days
                 FROM stg_orders
-                GROUP BY province, province_code
-                ORDER BY gross_revenue DESC, total_orders DESC, province ASC, province_code ASC
+                GROUP BY order_month, province, province_code
+                ORDER BY order_month ASC, gross_revenue DESC, total_orders DESC, province ASC, province_code ASC
             ) TO '{shared_dir}/mart_regional_sales.parquet' (FORMAT PARQUET);
         """)
 

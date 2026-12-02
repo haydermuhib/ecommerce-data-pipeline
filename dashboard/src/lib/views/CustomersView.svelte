@@ -13,6 +13,8 @@
     Churned: 'down',
   };
 
+  let selectedCohort = $state('all');
+  let sortBy = $state('lifetime_spend');
   let searchQuery = $state('');
   let segmentFilter = $state('all');
   let currentPage = $state(1);
@@ -82,12 +84,25 @@
       .replace(/"/g, '&quot;');
   }
 
+  let availableCohorts = $derived.by(() => {
+    const cohorts = new Set();
+    for (const c of customers) {
+      if (c.acquisition_cohort) cohorts.add(String(c.acquisition_cohort));
+    }
+    return Array.from(cohorts).sort((a, b) => b.localeCompare(a));
+  });
+
+  let cohortScopedCustomers = $derived.by(() => {
+    if (selectedCohort === 'all') return customers;
+    return customers.filter((c) => String(c.acquisition_cohort || '') === selectedCohort);
+  });
+
   let segmentStats = $derived.by(() => {
     const map = Object.fromEntries(
       RFM_SEGMENTS.map((seg) => [seg, { segment: seg, count: 0, spend: 0 }])
     );
 
-    for (const c of customers) {
+    for (const c of cohortScopedCustomers) {
       const seg = c?.rfm_segment;
       if (!map[seg]) continue;
       map[seg].count += 1;
@@ -211,7 +226,7 @@
   });
 
   let filteredCustomers = $derived.by(() => {
-    let result = customers;
+    let result = cohortScopedCustomers;
     if (segmentFilter !== 'all') {
       result = result.filter((c) => c.rfm_segment === segmentFilter);
     }
@@ -225,7 +240,22 @@
           String(c.rfm_segment || '').toLowerCase().includes(q)
       );
     }
-    return result;
+
+    const list = [...result];
+    if (sortBy === 'lifetime_orders') {
+      list.sort((a, b) => (Number(b.lifetime_orders) || 0) - (Number(a.lifetime_orders) || 0) || (Number(b.lifetime_spend) || 0) - (Number(a.lifetime_spend) || 0));
+    } else if (sortBy === 'recency_days') {
+      list.sort((a, b) => (Number(a.recency_days) || 0) - (Number(b.recency_days) || 0));
+    } else if (sortBy === 'rfm_total') {
+      list.sort((a, b) => {
+        const sa = (Number(a.r_score) || 0) + (Number(a.f_score) || 0) + (Number(a.m_score) || 0);
+        const sb = (Number(b.r_score) || 0) + (Number(b.f_score) || 0) + (Number(b.m_score) || 0);
+        return sb - sa || (Number(b.lifetime_spend) || 0) - (Number(a.lifetime_spend) || 0);
+      });
+    } else {
+      list.sort((a, b) => (Number(b.lifetime_spend) || 0) - (Number(a.lifetime_spend) || 0));
+    }
+    return list;
   });
 
   let totalPages = $derived(Math.ceil(filteredCustomers.length / pageSize) || 1);
@@ -237,6 +267,49 @@
 </script>
 
 <div class="view-content">
+  <div class="view-toolbar" style="margin-bottom: 0;">
+    <div class="toolbar-meta">
+      {selectedCohort === 'all'
+        ? `All cohorts (${cohortScopedCustomers.length.toLocaleString()} customers)`
+        : `Cohort ${selectedCohort} (${cohortScopedCustomers.length.toLocaleString()} customers)`}
+    </div>
+    <div class="toolbar-controls">
+      <label class="filter-field" for="cust-cohort">
+        <span class="filter-label">Cohort</span>
+        <select
+          id="cust-cohort"
+          class="filter-select"
+          bind:value={selectedCohort}
+          onchange={() => {
+            currentPage = 1;
+          }}
+        >
+          <option value="all">All Cohorts</option>
+          {#each availableCohorts as ch}
+            <option value={ch}>{ch}</option>
+          {/each}
+        </select>
+      </label>
+
+      <label class="filter-field" for="cust-sort">
+        <span class="filter-label">Sort</span>
+        <select
+          id="cust-sort"
+          class="filter-select"
+          bind:value={sortBy}
+          onchange={() => {
+            currentPage = 1;
+          }}
+        >
+          <option value="lifetime_spend">Lifetime Spend</option>
+          <option value="lifetime_orders">Order Count</option>
+          <option value="recency_days">Most Recent</option>
+          <option value="rfm_total">RFM Total Score</option>
+        </select>
+      </label>
+    </div>
+  </div>
+
   <div class="glass-panel chart-panel">
     <div class="customers-head">
       <div>
@@ -297,7 +370,7 @@
               currentPage = 1;
             }}
           >
-            All ({customers.length})
+            All ({cohortScopedCustomers.length})
           </button>
           {#each RFM_SEGMENTS as seg}
             <button

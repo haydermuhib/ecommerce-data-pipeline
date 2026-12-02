@@ -5,6 +5,8 @@
 
   let { products = [], isDark = true } = $props();
 
+  let selectedMonth = $state('all');
+  let sortBy = $state('gross_revenue');
   let searchQuery = $state('');
   let currentPage = $state(1);
   const pageSize = 15;
@@ -40,7 +42,66 @@
       .replace(/"/g, '&quot;');
   }
 
-  let topProduct = $derived(products[0] ?? null);
+  let availableMonths = $derived.by(() => {
+    const months = new Set();
+    for (const row of products) {
+      if (row.order_month) months.add(String(row.order_month));
+    }
+    return Array.from(months).sort((a, b) => b.localeCompare(a));
+  });
+
+  let aggregatedProducts = $derived.by(() => {
+    const scoped =
+      selectedMonth === 'all'
+        ? products
+        : products.filter((p) => String(p.order_month || '') === selectedMonth);
+
+    const bySku = new Map();
+    for (const row of scoped) {
+      const key = `${row.product_id ?? ''}::${row.product_title ?? ''}`;
+      const prev = bySku.get(key);
+      const units = Number(row.units_sold) || 0;
+      const orders = Number(row.order_count) || 0;
+      const rev = Number(row.gross_revenue) || 0;
+      if (!prev) {
+        bySku.set(key, {
+          product_id: row.product_id,
+          product_title: row.product_title || 'Unknown Product',
+          units_sold: units,
+          order_count: orders,
+          gross_revenue: rev,
+          pareto_focus_pct: row.pareto_focus_pct,
+        });
+      } else {
+        prev.units_sold += units;
+        prev.order_count += orders;
+        prev.gross_revenue += rev;
+      }
+    }
+
+    const paretoSorted = Array.from(bySku.values()).sort(
+      (a, b) =>
+        b.gross_revenue - a.gross_revenue ||
+        b.units_sold - a.units_sold ||
+        String(a.product_id ?? '').localeCompare(String(b.product_id ?? '')) ||
+        String(a.product_title).localeCompare(String(b.product_title))
+    );
+
+    const totalRev = paretoSorted.reduce((sum, p) => sum + p.gross_revenue, 0);
+    let runningRev = 0;
+    return paretoSorted.map((p) => {
+      runningRev += p.gross_revenue;
+      return {
+        ...p,
+        gross_revenue: Number(p.gross_revenue.toFixed(2)),
+        avg_unit_price: p.units_sold > 0 ? p.gross_revenue / p.units_sold : 0,
+        revenue_share_pct: totalRev > 0 ? (p.gross_revenue / totalRev) * 100 : 0,
+        cumulative_revenue_pct: totalRev > 0 ? Math.min(100, (runningRev / totalRev) * 100) : 0,
+      };
+    });
+  });
+
+  let topProduct = $derived(aggregatedProducts[0] ?? null);
 
   let paretoFocusPct = $derived.by(() => {
     const raw = products[0]?.pareto_focus_pct;
@@ -50,21 +111,21 @@
   });
 
   let totalUnits = $derived(
-    products.reduce((sum, p) => sum + (Number(p.units_sold) || 0), 0)
+    aggregatedProducts.reduce((sum, p) => sum + (Number(p.units_sold) || 0), 0)
   );
 
   let coreParetoCount = $derived.by(() => {
-    if (products.length === 0 || paretoFocusPct === null) return null;
-    const idx = products.findIndex(
+    if (aggregatedProducts.length === 0 || paretoFocusPct === null) return null;
+    const idx = aggregatedProducts.findIndex(
       (p) => Number(p.cumulative_revenue_pct || 0) >= paretoFocusPct
     );
-    return idx === -1 ? products.length : idx + 1;
+    return idx === -1 ? aggregatedProducts.length : idx + 1;
   });
 
   let coreParetoIds = $derived.by(() => {
     if (coreParetoCount === null) return new Set();
     return new Set(
-      products
+      aggregatedProducts
         .slice(0, coreParetoCount)
         .map((p) => `${p.product_id ?? ''}::${p.product_title ?? ''}`)
     );
@@ -72,12 +133,20 @@
 
   let filteredProducts = $derived.by(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return products;
-    return products.filter(
-      (p) =>
-        String(p.product_title || '').toLowerCase().includes(q) ||
-        String(p.product_id ?? '').toLowerCase().includes(q)
-    );
+    const list = q
+      ? aggregatedProducts.filter(
+          (p) =>
+            String(p.product_title || '').toLowerCase().includes(q) ||
+            String(p.product_id ?? '').toLowerCase().includes(q)
+        )
+      : [...aggregatedProducts];
+
+    if (sortBy === 'units_sold') {
+      list.sort((a, b) => b.units_sold - a.units_sold || b.gross_revenue - a.gross_revenue);
+    } else if (sortBy === 'order_count') {
+      list.sort((a, b) => b.order_count - a.order_count || b.gross_revenue - a.gross_revenue);
+    }
+    return list;
   });
 
   let totalPages = $derived(Math.ceil(filteredProducts.length / pageSize) || 1);
@@ -90,7 +159,7 @@
   let paretoOption = $derived.by(() => {
     void isDark;
     const c = readChartColors();
-    const chartRows = products;
+    const chartRows = aggregatedProducts;
     const titles = chartRows.map(
       (p) => p.product_title || `SKU #${String(p.product_id ?? '-')}`
     );
@@ -201,10 +270,52 @@
 </script>
 
 <div class="view-content">
+  <div class="view-toolbar">
+    <div class="toolbar-meta">
+      {selectedMonth === 'all'
+        ? `All settled months (${aggregatedProducts.length} active SKUs)`
+        : `Month: ${selectedMonth} (${aggregatedProducts.length} active SKUs)`}
+    </div>
+    <div class="toolbar-controls">
+      <label class="filter-field" for="merch-month">
+        <span class="filter-label">Month</span>
+        <select
+          id="merch-month"
+          class="filter-select"
+          bind:value={selectedMonth}
+          onchange={() => {
+            currentPage = 1;
+          }}
+        >
+          <option value="all">All Months</option>
+          {#each availableMonths as m}
+            <option value={m}>{m}</option>
+          {/each}
+        </select>
+      </label>
+
+      <label class="filter-field" for="merch-sort">
+        <span class="filter-label">Sort</span>
+        <select
+          id="merch-sort"
+          class="filter-select"
+          bind:value={sortBy}
+          onchange={() => {
+            currentPage = 1;
+          }}
+        >
+          <option value="gross_revenue">Gross Revenue</option>
+          <option value="units_sold">Units Sold</option>
+          <option value="order_count">Order Count</option>
+        </select>
+      </label>
+    </div>
+  </div>
+
   <div class="statbar">
     <MetricCard
       label="Active SKUs"
-      value={products.length.toLocaleString()}
+      value={aggregatedProducts.length.toLocaleString()}
       subtext="Catalog items with settled sales"
       badgeText="Catalog"
       badgeType="neutral"
@@ -213,12 +324,12 @@
       label="Units Sold"
       value={totalUnits.toLocaleString()}
       subtext="Total quantity across settled orders"
-      badgeText={products.length > 0 ? `${Math.round(totalUnits / products.length)} avg/SKU` : ''}
+      badgeText={aggregatedProducts.length > 0 ? `${Math.round(totalUnits / aggregatedProducts.length)} avg/SKU` : ''}
       badgeType="neutral"
     />
     <MetricCard
       label="Top SKU Share"
-      value={products.length > 0 ? `${Number(topProduct?.revenue_share_pct || 0).toFixed(1)}%` : '-'}
+      value={aggregatedProducts.length > 0 ? `${Number(topProduct?.revenue_share_pct || 0).toFixed(1)}%` : '-'}
       subtext={topProduct?.product_title || '-'}
       badgeText={topProduct ? '#1 SKU' : ''}
       badgeType="up"
@@ -242,8 +353,8 @@
       </div>
     </div>
 
-    {#if products.length === 0}
-      <div class="empty-state">No product performance data available yet.</div>
+    {#if aggregatedProducts.length === 0}
+      <div class="empty-state">No product performance data available for this selection.</div>
     {:else}
       <EChart option={paretoOption} height="320px" {isDark} />
     {/if}

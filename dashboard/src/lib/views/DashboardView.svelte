@@ -5,8 +5,24 @@
 
   let { metrics = {}, commercialDaily = [], recentOrders = [], role = 'viewer', isDark = true } = $props();
 
+  let selectedPeriod = $state('all');
+
   function formatCurrency(val) {
     return '$' + Number(val || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function toIsoDate(val) {
+    if (val === null || val === undefined || val === '') return '';
+    if (typeof val === 'number' || typeof val === 'bigint' || /^\d+$/.test(String(val))) {
+      const n = Number(val);
+      const ms = Math.abs(n) > 1e13 ? n / 1000 : n;
+      const d = new Date(ms);
+      if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+    }
+    if (val instanceof Date && !Number.isNaN(val.getTime())) {
+      return val.toISOString().slice(0, 10);
+    }
+    return String(val).slice(0, 10);
   }
 
   function formatDate(isoStr) {
@@ -21,40 +37,147 @@
     return 'down';
   }
 
+  let availableMonths = $derived.by(() => {
+    const months = new Set();
+    for (const row of commercialDaily) {
+      const iso = toIsoDate(row.order_date);
+      if (iso.length >= 7) months.add(iso.slice(0, 7));
+    }
+    return Array.from(months).sort((a, b) => b.localeCompare(a));
+  });
+
+  let filteredDaily = $derived.by(() => {
+    if (selectedPeriod === 'all') return commercialDaily;
+    if (selectedPeriod === '30d') return commercialDaily.slice(-30);
+    if (selectedPeriod === '60d') return commercialDaily.slice(-60);
+    return commercialDaily.filter((row) => toIsoDate(row.order_date).startsWith(selectedPeriod));
+  });
+
+  let activeMetrics = $derived.by(() => {
+    if (selectedPeriod === 'all') {
+      return {
+        grossRevenue: metrics.grossRevenue || 0,
+        totalOrders: metrics.totalOrders || 0,
+        paidOrders: metrics.paidOrders || 0,
+        partiallyRefundedOrders: metrics.partiallyRefundedOrders || 0,
+        refundedOrders: metrics.refundedOrders || 0,
+        paidPct: metrics.paidPct || 0,
+        aov: metrics.aov || 0,
+        revenueGrowthPct: metrics.revenueGrowthPct ?? null,
+        growthWindowLabel: `prior ${metrics.trailingWindowDays || 30}d`,
+      };
+    }
+
+    let grossRevenue = 0;
+    let totalOrders = 0;
+    let paidOrders = 0;
+    let partiallyRefundedOrders = 0;
+    let refundedOrders = 0;
+    for (const row of filteredDaily) {
+      grossRevenue += Number(row.gross_revenue) || 0;
+      totalOrders += Number(row.total_orders) || 0;
+      paidOrders += Number(row.paid_orders) || 0;
+      partiallyRefundedOrders += Number(row.partially_refunded_orders) || 0;
+      refundedOrders += Number(row.refunded_orders) || 0;
+    }
+
+    const paidPct = totalOrders > 0 ? Math.round((paidOrders / totalOrders) * 100) : 0;
+    const aov = paidOrders > 0 ? grossRevenue / paidOrders : 0;
+
+    let revenueGrowthPct = null;
+    let growthWindowLabel = 'prior period';
+    if (selectedPeriod === '30d' || selectedPeriod === '60d') {
+      const win = selectedPeriod === '30d' ? 30 : 60;
+      growthWindowLabel = `prior ${win}d`;
+      if (commercialDaily.length >= win * 2) {
+        const priorSlice = commercialDaily.slice(-win * 2, -win);
+        const priorRev = priorSlice.reduce((s, r) => s + (Number(r.gross_revenue) || 0), 0);
+        if (priorRev > 0) {
+          revenueGrowthPct = Number((((grossRevenue - priorRev) / priorRev) * 100).toFixed(1));
+        }
+      }
+    } else {
+      const idx = availableMonths.indexOf(selectedPeriod);
+      const prevMonth = idx >= 0 && idx + 1 < availableMonths.length ? availableMonths[idx + 1] : null;
+      if (prevMonth) {
+        growthWindowLabel = prevMonth;
+        const priorRev = commercialDaily
+          .filter((r) => toIsoDate(r.order_date).startsWith(prevMonth))
+          .reduce((s, r) => s + (Number(r.gross_revenue) || 0), 0);
+        if (priorRev > 0) {
+          revenueGrowthPct = Number((((grossRevenue - priorRev) / priorRev) * 100).toFixed(1));
+        }
+      }
+    }
+
+    return {
+      grossRevenue,
+      totalOrders,
+      paidOrders,
+      partiallyRefundedOrders,
+      refundedOrders,
+      paidPct,
+      aov,
+      revenueGrowthPct,
+      growthWindowLabel,
+    };
+  });
+
   let canViewTransactions = $derived(role === 'analyst' || role === 'admin');
   let hasGrowth = $derived(
-    metrics.revenueGrowthPct !== null && metrics.revenueGrowthPct !== undefined
+    activeMetrics.revenueGrowthPct !== null && activeMetrics.revenueGrowthPct !== undefined
   );
   let growthBadgeText = $derived(
     hasGrowth
-      ? `${metrics.revenueGrowthPct > 0 ? '+' : ''}${metrics.revenueGrowthPct}% vs prior ${metrics.trailingWindowDays}d`
+      ? `${activeMetrics.revenueGrowthPct > 0 ? '+' : ''}${activeMetrics.revenueGrowthPct}% vs ${activeMetrics.growthWindowLabel}`
       : 'No prior window'
   );
   let growthBadgeType = $derived(
-    !hasGrowth ? 'neutral' : metrics.revenueGrowthPct >= 0 ? 'up' : 'down'
+    !hasGrowth ? 'neutral' : activeMetrics.revenueGrowthPct >= 0 ? 'up' : 'down'
   );
 </script>
 
 <div class="view-content">
+  <div class="view-toolbar">
+    <div class="toolbar-meta">
+      {selectedPeriod === 'all'
+        ? `Showing full dataset (${commercialDaily.length} active days)`
+        : `Filtered view: ${selectedPeriod} (${filteredDaily.length} active days)`}
+    </div>
+    <div class="toolbar-controls">
+      <label class="filter-field" for="overview-period">
+        <span class="filter-label">Period</span>
+        <select id="overview-period" class="filter-select" bind:value={selectedPeriod}>
+          <option value="all">All Time</option>
+          <option value="30d">Last 30 Days</option>
+          <option value="60d">Last 60 Days</option>
+          {#each availableMonths as month}
+            <option value={month}>{month}</option>
+          {/each}
+        </select>
+      </label>
+    </div>
+  </div>
+
   <!-- Top Statbar -->
   <div class="statbar">
     <MetricCard
       label="Gross Revenue"
-      value={formatCurrency(metrics.grossRevenue)}
+      value={formatCurrency(activeMetrics.grossRevenue)}
       subtext="Settled order volume"
       badgeText={growthBadgeText}
       badgeType={growthBadgeType}
     />
     <MetricCard
       label="Total Orders"
-      value={metrics.totalOrders || 0}
-      subtext="{metrics.paidOrders || 0} settled transactions"
-      badgeText="{metrics.paidPct || 0}% paid"
+      value={activeMetrics.totalOrders}
+      subtext="{activeMetrics.paidOrders} settled transactions"
+      badgeText="{activeMetrics.paidPct}% paid"
       badgeType="neutral"
     />
     <MetricCard
       label="Average Order Value"
-      value={formatCurrency(metrics.aov)}
+      value={formatCurrency(activeMetrics.aov)}
       subtext="Per paid customer cart"
       badgeText="AOV"
       badgeType="up"
@@ -71,16 +194,16 @@
   <!-- Charts Row -->
   <div class="charts-grid">
     <div class="chart-col-main">
-      <RevenueChart data={commercialDaily} {isDark} />
+      <RevenueChart data={filteredDaily} {isDark} />
     </div>
     <div class="chart-col-side">
       <HealthDonut
-        paidCount={metrics.paidOrders || 0}
-        partiallyRefundedCount={metrics.partiallyRefundedOrders || 0}
-        refundedCount={metrics.refundedOrders || 0}
-        totalCount={metrics.totalOrders || 0}
-        grossRevenue={metrics.grossRevenue || 0}
-        aov={metrics.aov || 0}
+        paidCount={activeMetrics.paidOrders}
+        partiallyRefundedCount={activeMetrics.partiallyRefundedOrders}
+        refundedCount={activeMetrics.refundedOrders}
+        totalCount={activeMetrics.totalOrders}
+        grossRevenue={activeMetrics.grossRevenue}
+        aov={activeMetrics.aov}
         {isDark}
       />
     </div>

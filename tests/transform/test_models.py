@@ -258,19 +258,17 @@ def test_mart_product_performance_metrics(sample_orders_json, tmp_path):
     con = duckdb.connect()
     parquet_path = output_dir / "shared" / "mart_product_performance.parquet"
     res = con.execute(
-        f"SELECT product_id, product_title, units_sold, order_count, gross_revenue, "
+        f"SELECT order_month, product_id, product_title, units_sold, order_count, gross_revenue, "
         f"avg_unit_price, revenue_share_pct, cumulative_revenue_pct, pareto_focus_pct "
-        f"FROM read_parquet('{parquet_path}') ORDER BY gross_revenue DESC"
+        f"FROM read_parquet('{parquet_path}') ORDER BY order_month, gross_revenue DESC"
     ).fetchall()
     con.close()
 
-    # Only paid orders (101, 102, 105) count:
-    # Pro Snowboard (1001): 2+1 = 3 units, 2 orders, $300.00 (66.67% share)
-    # Wax Kit (1002): 1+2 = 3 units, 2 orders, $150.00 (33.33% share, 100.0% cumulative)
-    # Bindings (1003) was partially_refunded so excluded from paid product performance
-    assert len(res) == 2
-    assert res[0] == (1001, "Pro Snowboard", 3, 2, 300.0, 100.0, 66.67, 66.67, 75)
-    assert res[1] == (1002, "Wax Kit", 3, 2, 150.0, 50.0, 33.33, 100.0, 75)
+    # Paid orders in 2024-01 (order 101: Pro Snowboard $200) and 2024-02 (102: Wax Kit $150, 105: Pro Snowboard $100)
+    assert len(res) == 3
+    assert res[0] == ("2024-01", 1001, "Pro Snowboard", 2, 1, 200.0, 100.0, 100.0, 100.0, 75)
+    assert res[1] == ("2024-02", 1002, "Wax Kit", 3, 2, 150.0, 50.0, 60.0, 60.0, 75)
+    assert res[2] == ("2024-02", 1001, "Pro Snowboard", 1, 1, 100.0, 100.0, 40.0, 100.0, 75)
 
 
 def test_mart_fulfillment_sla_metrics(sample_orders_json, tmp_path):
@@ -281,17 +279,17 @@ def test_mart_fulfillment_sla_metrics(sample_orders_json, tmp_path):
     con = duckdb.connect()
     parquet_path = output_dir / "shared" / "mart_fulfillment_sla.parquet"
     res = con.execute(
-        f"SELECT transit_days, order_count, gross_revenue, sla_threshold_days, is_sla_breach "
-        f"FROM read_parquet('{parquet_path}') ORDER BY transit_days"
+        f"SELECT order_month, transit_days, order_count, gross_revenue, sla_threshold_days, is_sla_breach "
+        f"FROM read_parquet('{parquet_path}') ORDER BY order_month, transit_days"
     ).fetchall()
     con.close()
 
     assert res == [
-        (2, 1, 200.0, 4, False),
-        (3, 1, 0.0, 4, False),
-        (4, 1, 100.0, 4, False),
-        (5, 1, 150.0, 4, True),
-        (6, 1, 0.0, 4, True),
+        ("2024-01", 2, 1, 200.0, 4, False),
+        ("2024-02", 3, 1, 0.0, 4, False),
+        ("2024-02", 4, 1, 100.0, 4, False),
+        ("2024-02", 5, 1, 150.0, 4, True),
+        ("2024-02", 6, 1, 0.0, 4, True),
     ]
 
 
@@ -303,9 +301,12 @@ def test_mart_regional_sales_metrics(sample_orders_json, tmp_path):
     con = duckdb.connect()
     parquet_path = output_dir / "shared" / "mart_regional_sales.parquet"
     res = con.execute(
-        f"SELECT province, province_code, total_orders, gross_revenue, "
-        f"avg_transit_days, sla_breach_orders, sla_threshold_days "
-        f"FROM read_parquet('{parquet_path}') ORDER BY gross_revenue DESC, province ASC"
+        f"SELECT province, province_code, SUM(total_orders), ROUND(SUM(gross_revenue), 2), "
+        f"ROUND(SUM(transit_days_sum)::DOUBLE / NULLIF(SUM(tracked_orders), 0), 2), "
+        f"SUM(sla_breach_orders), MAX(sla_threshold_days) "
+        f"FROM read_parquet('{parquet_path}') "
+        f"GROUP BY province, province_code "
+        f"ORDER BY SUM(gross_revenue) DESC, province ASC"
     ).fetchall()
     con.close()
 

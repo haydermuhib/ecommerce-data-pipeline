@@ -4,6 +4,9 @@
 
   let { cohortData = [], isDark = true } = $props();
 
+  let metricMode = $state('rate');
+  let windowFilter = $state('all');
+
   function toMonthIndex(ym) {
     const parts = String(ym || '').split('-');
     const year = Number(parts[0]);
@@ -40,9 +43,11 @@
       ]);
     }
 
-    const cohorts = Array.from(cohortSet).sort((a, b) => b.localeCompare(a));
+    const allCohorts = Array.from(cohortSet).sort((a, b) => b.localeCompare(a));
+    const cohorts = windowFilter === '6m' ? allCohorts.slice(0, 6) : allCohorts;
     const months = Array.from({ length: maxM + 1 }, (_, i) => `M${i}`);
     const points = [];
+    let maxActive = 1;
 
     cohorts.forEach((cohortMonth, y) => {
       const size = sizeByCohort[cohortMonth] || 0;
@@ -55,6 +60,7 @@
       for (let m = 0; m <= maxElapsedM; m += 1) {
         const match = cellByKey.get(`${cohortMonth}::${m}`);
         if (match) {
+          maxActive = Math.max(maxActive, match[1]);
           points.push([m, y, match[0], match[1], size]);
         } else {
           points.push([m, y, 0, 0, size]);
@@ -62,13 +68,13 @@
       }
     });
 
-    return { cohorts, months, points, sizeByCohort };
+    return { cohorts, months, points, sizeByCohort, maxActive };
   });
 
   let heatmapOption = $derived.by(() => {
     void isDark;
     const c = readChartColors();
-    const { cohorts, months, points, sizeByCohort } = cohortSummary;
+    const { cohorts, months, points, sizeByCohort, maxActive } = cohortSummary;
 
     return {
       textStyle: { fontFamily: 'Urbanist, sans-serif' },
@@ -103,8 +109,8 @@
       },
       visualMap: {
         min: 0,
-        max: 100,
-        dimension: 2,
+        max: metricMode === 'rate' ? 100 : maxActive,
+        dimension: metricMode === 'rate' ? 2 : 3,
         calculable: false,
         orient: 'horizontal',
         left: 'center',
@@ -126,7 +132,8 @@
             textBorderColor: c.surface,
             textBorderWidth: 2,
             fontSize: 11,
-            formatter: (params) => `${params.value[2]}%`,
+            formatter: (params) =>
+              metricMode === 'rate' ? `${params.value[2]}%` : `${params.value[3]}`,
           },
           itemStyle: {
             borderColor: c.line,
@@ -144,6 +151,24 @@
     <div>
       <h2 class="view-title">Cohort Retention Matrix</h2>
       <p class="view-sub">Month-over-month customer retention decay (<code>mart_cohort_retention.parquet</code>)</p>
+    </div>
+
+    <div class="toolbar-controls">
+      <label class="filter-field" for="cohort-metric">
+        <span class="filter-label">Metric</span>
+        <select id="cohort-metric" class="filter-select" bind:value={metricMode}>
+          <option value="rate">Retention %</option>
+          <option value="active">Active Buyers</option>
+        </select>
+      </label>
+
+      <label class="filter-field" for="cohort-window">
+        <span class="filter-label">Window</span>
+        <select id="cohort-window" class="filter-select" bind:value={windowFilter}>
+          <option value="all">All Cohorts</option>
+          <option value="6m">Last 6 Cohorts</option>
+        </select>
+      </label>
     </div>
   </div>
 

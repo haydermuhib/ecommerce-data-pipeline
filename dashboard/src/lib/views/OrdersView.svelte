@@ -4,6 +4,8 @@
 
   let { orders = [], isDark = true } = $props();
 
+  let selectedMonth = $state("all");
+  let selectedRegion = $state("all");
   let searchQuery = $state("");
   let statusFilter = $state("all");
   let currentPage = $state(1);
@@ -77,6 +79,46 @@
     return `${h12}:${String(m).padStart(2, "0")} ${suffix} ET`;
   }
 
+  let availableMonths = $derived.by(() => {
+    const months = new Set();
+    for (const o of orders) {
+      if (o.order_month) months.add(String(o.order_month));
+    }
+    return Array.from(months).sort((a, b) => b.localeCompare(a));
+  });
+
+  let availableRegions = $derived.by(() => {
+    const regions = new Set();
+    for (const o of orders) {
+      regions.add(formatRegionLabel(o));
+    }
+    return Array.from(regions).sort((a, b) => a.localeCompare(b));
+  });
+
+  let scopedOrders = $derived.by(() => {
+    let result = orders;
+    if (selectedMonth !== "all") {
+      result = result.filter((o) => String(o.order_month || "") === selectedMonth);
+    }
+    if (selectedRegion !== "all") {
+      result = result.filter((o) => formatRegionLabel(o) === selectedRegion);
+    }
+    if (statusFilter !== "all") {
+      result = result.filter((o) => o.financial_status === statusFilter);
+    }
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      result = result.filter(
+        (o) =>
+          String(o.order_id).includes(q) ||
+          String(o.customer_email || "")
+            .toLowerCase()
+            .includes(q),
+      );
+    }
+    return result;
+  });
+
   let orderAnalytics = $derived.by(() => {
     const regionCounts = new Map();
     const weekdayCounts = new Map(WEEKDAYS.map((d) => [d, 0]));
@@ -84,7 +126,7 @@
     let minuteSum = 0;
     let timedOrders = 0;
 
-    for (const ord of orders) {
+    for (const ord of scopedOrders) {
       const region = formatRegionLabel(ord);
       regionCounts.set(region, (regionCounts.get(region) || 0) + 1);
 
@@ -129,7 +171,7 @@
     void isDark;
     const c = readChartColors();
     const rows = orderAnalytics.topRegions;
-    const total = orders.length || 1;
+    const total = scopedOrders.length || 1;
     return {
       animationDuration: 300,
       textStyle: { fontFamily: "Urbanist, sans-serif" },
@@ -228,7 +270,7 @@
     void isDark;
     const c = readChartColors();
     const rows = orderAnalytics.timeBucketRows;
-    const total = orders.length || 1;
+    const total = scopedOrders.length || 1;
     return {
       animationDuration: 300,
       textStyle: { fontFamily: "Urbanist, sans-serif" },
@@ -300,23 +342,7 @@
     return "down";
   }
 
-  let filteredOrders = $derived(() => {
-    let result = orders;
-    if (statusFilter !== "all") {
-      result = result.filter((o) => o.financial_status === statusFilter);
-    }
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      result = result.filter(
-        (o) =>
-          String(o.order_id).includes(q) ||
-          String(o.customer_email || "")
-            .toLowerCase()
-            .includes(q),
-      );
-    }
-    return result;
-  });
+  let filteredOrders = $derived(() => scopedOrders);
 
   let totalPages = $derived(Math.ceil(filteredOrders().length / pageSize) || 1);
   let safePage = $derived(Math.min(currentPage, totalPages));
@@ -327,6 +353,47 @@
 </script>
 
 <div class="orders-shell">
+  <div class="view-toolbar" style="margin-bottom: 0;">
+    <div class="toolbar-meta">
+      Showing {scopedOrders.length.toLocaleString()} of {orders.length.toLocaleString()} orders
+    </div>
+    <div class="toolbar-controls">
+      <label class="filter-field" for="orders-month">
+        <span class="filter-label">Month</span>
+        <select
+          id="orders-month"
+          class="filter-select"
+          bind:value={selectedMonth}
+          onchange={() => {
+            currentPage = 1;
+          }}
+        >
+          <option value="all">All Months</option>
+          {#each availableMonths as m}
+            <option value={m}>{m}</option>
+          {/each}
+        </select>
+      </label>
+
+      <label class="filter-field" for="orders-region">
+        <span class="filter-label">Region</span>
+        <select
+          id="orders-region"
+          class="filter-select"
+          bind:value={selectedRegion}
+          onchange={() => {
+            currentPage = 1;
+          }}
+        >
+          <option value="all">All Regions</option>
+          {#each availableRegions as reg}
+            <option value={reg}>{reg}</option>
+          {/each}
+        </select>
+      </label>
+    </div>
+  </div>
+
   <div class="orders-charts-grid">
     <div class="glass-panel chart-card">
       <div class="chart-card-head">

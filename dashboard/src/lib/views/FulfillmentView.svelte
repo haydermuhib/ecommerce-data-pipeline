@@ -5,6 +5,8 @@
 
   let { fulfillmentSla = [], regionalSales = [], isDark = true } = $props();
 
+  let selectedMonth = $state('all');
+  let sortBy = $state('gross_revenue');
   let searchQuery = $state('');
   let currentPage = $state(1);
   const pageSize = 15;
@@ -65,12 +67,99 @@
     return Number.isFinite(parsed) ? parsed : null;
   });
 
+  let availableMonths = $derived.by(() => {
+    const months = new Set();
+    for (const row of fulfillmentSla) {
+      if (row.order_month) months.add(String(row.order_month));
+    }
+    for (const row of regionalSales) {
+      if (row.order_month) months.add(String(row.order_month));
+    }
+    return Array.from(months).sort((a, b) => b.localeCompare(a));
+  });
+
+  let aggregatedSla = $derived.by(() => {
+    const scoped =
+      selectedMonth === 'all'
+        ? fulfillmentSla
+        : fulfillmentSla.filter((r) => String(r.order_month || '') === selectedMonth);
+
+    const byDay = new Map();
+    for (const row of scoped) {
+      const days = Number(row.transit_days) || 0;
+      const orders = Number(row.order_count) || 0;
+      const rev = Number(row.gross_revenue) || 0;
+      const prev = byDay.get(days);
+      if (!prev) {
+        byDay.set(days, {
+          transit_days: days,
+          order_count: orders,
+          gross_revenue: rev,
+          sla_threshold_days: row.sla_threshold_days,
+          is_sla_breach: Boolean(row.is_sla_breach),
+        });
+      } else {
+        prev.order_count += orders;
+        prev.gross_revenue += rev;
+      }
+    }
+    return Array.from(byDay.values()).sort((a, b) => a.transit_days - b.transit_days);
+  });
+
+  let aggregatedRegions = $derived.by(() => {
+    const scoped =
+      selectedMonth === 'all'
+        ? regionalSales
+        : regionalSales.filter((r) => String(r.order_month || '') === selectedMonth);
+
+    const byRegion = new Map();
+    for (const row of scoped) {
+      const prov = row.province || 'Unknown';
+      const code = row.province_code || '--';
+      const key = `${prov}::${code}`;
+      const total = Number(row.total_orders) || 0;
+      const tracked = Number(row.tracked_orders) || 0;
+      const tSum =
+        row.transit_days_sum !== undefined && row.transit_days_sum !== null
+          ? Number(row.transit_days_sum) || 0
+          : (Number(row.avg_transit_days) || 0) * tracked;
+      const rev = Number(row.gross_revenue) || 0;
+      const breaches = Number(row.sla_breach_orders) || 0;
+
+      const prev = byRegion.get(key);
+      if (!prev) {
+        byRegion.set(key, {
+          province: prov,
+          province_code: code,
+          total_orders: total,
+          tracked_orders: tracked,
+          transit_days_sum: tSum,
+          gross_revenue: rev,
+          sla_breach_orders: breaches,
+          sla_threshold_days: row.sla_threshold_days,
+        });
+      } else {
+        prev.total_orders += total;
+        prev.tracked_orders += tracked;
+        prev.transit_days_sum += tSum;
+        prev.gross_revenue += rev;
+        prev.sla_breach_orders += breaches;
+      }
+    }
+
+    return Array.from(byRegion.values()).map((r) => ({
+      ...r,
+      gross_revenue: Number(r.gross_revenue.toFixed(2)),
+      avg_transit_days: r.tracked_orders > 0 ? r.transit_days_sum / r.tracked_orders : null,
+    }));
+  });
+
   let slaStats = $derived.by(() => {
     let totalTrackedOrders = 0;
     let weightedTransitSum = 0;
     let breachOrders = 0;
 
-    for (const row of fulfillmentSla) {
+    for (const row of aggregatedSla) {
       const orders = Number(row.order_count) || 0;
       const days = Number(row.transit_days) || 0;
       totalTrackedOrders += orders;
@@ -96,13 +185,13 @@
   });
 
   let activeRegionSummary = $derived.by(() => {
-    if (regionalSales.length === 0) {
+    if (aggregatedRegions.length === 0) {
       return { count: 0, subtext: 'No regional orders recorded' };
     }
-    const knownCount = regionalSales.filter(
+    const knownCount = aggregatedRegions.filter(
       (r) => r.province && r.province !== 'Unknown'
     ).length;
-    const hasUnknown = regionalSales.some((r) => r.province === 'Unknown');
+    const hasUnknown = aggregatedRegions.some((r) => r.province === 'Unknown');
     if (knownCount > 0) {
       return {
         count: knownCount,
@@ -112,17 +201,15 @@
       };
     }
     return {
-      count: regionalSales.length,
+      count: aggregatedRegions.length,
       subtext: 'Destination regions with orders',
     };
   });
 
-  let sortedSlaRows = $derived(
-    [...fulfillmentSla].sort((a, b) => Number(a.transit_days) - Number(b.transit_days))
-  );
+  let sortedSlaRows = $derived(aggregatedSla);
 
   let topRegions = $derived(
-    [...regionalSales]
+    [...aggregatedRegions]
       .sort(
         (a, b) =>
           (Number(b.gross_revenue) || 0) - (Number(a.gross_revenue) || 0) ||
@@ -135,12 +222,29 @@
 
   let filteredRegions = $derived.by(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return regionalSales;
-    return regionalSales.filter(
-      (r) =>
-        String(r.province || '').toLowerCase().includes(q) ||
-        String(r.province_code || '').toLowerCase().includes(q)
-    );
+    const list = q
+      ? aggregatedRegions.filter(
+          (r) =>
+            String(r.province || '').toLowerCase().includes(q) ||
+            String(r.province_code || '').toLowerCase().includes(q)
+        )
+      : [...aggregatedRegions];
+
+    if (sortBy === 'total_orders') {
+      list.sort((a, b) => b.total_orders - a.total_orders || b.gross_revenue - a.gross_revenue);
+    } else if (sortBy === 'avg_transit_days') {
+      list.sort((a, b) => (b.avg_transit_days ?? -1) - (a.avg_transit_days ?? -1));
+    } else if (sortBy === 'sla_breach_orders') {
+      list.sort((a, b) => b.sla_breach_orders - a.sla_breach_orders || b.total_orders - a.total_orders);
+    } else {
+      list.sort(
+        (a, b) =>
+          b.gross_revenue - a.gross_revenue ||
+          b.total_orders - a.total_orders ||
+          a.province.localeCompare(b.province)
+      );
+    }
+    return list;
   });
 
   let totalPages = $derived(Math.ceil(filteredRegions.length / pageSize) || 1);
@@ -293,6 +397,49 @@
 </script>
 
 <div class="view-content">
+  <div class="view-toolbar">
+    <div class="toolbar-meta">
+      {selectedMonth === 'all'
+        ? `All months (${slaStats.totalTrackedOrders.toLocaleString()} tracked orders)`
+        : `Month: ${selectedMonth} (${slaStats.totalTrackedOrders.toLocaleString()} tracked orders)`}
+    </div>
+    <div class="toolbar-controls">
+      <label class="filter-field" for="fulfillment-month">
+        <span class="filter-label">Month</span>
+        <select
+          id="fulfillment-month"
+          class="filter-select"
+          bind:value={selectedMonth}
+          onchange={() => {
+            currentPage = 1;
+          }}
+        >
+          <option value="all">All Months</option>
+          {#each availableMonths as m}
+            <option value={m}>{m}</option>
+          {/each}
+        </select>
+      </label>
+
+      <label class="filter-field" for="fulfillment-sort">
+        <span class="filter-label">Sort</span>
+        <select
+          id="fulfillment-sort"
+          class="filter-select"
+          bind:value={sortBy}
+          onchange={() => {
+            currentPage = 1;
+          }}
+        >
+          <option value="gross_revenue">Gross Revenue</option>
+          <option value="total_orders">Order Count</option>
+          <option value="avg_transit_days">Slowest Transit</option>
+          <option value="sla_breach_orders">SLA Breaches</option>
+        </select>
+      </label>
+    </div>
+  </div>
+
   <div class="statbar">
     <MetricCard
       label="Avg Transit Time"
@@ -300,6 +447,8 @@
       subtext={slaStats.totalTrackedOrders > 0
         ? `Across ${slaStats.totalTrackedOrders.toLocaleString()} tracked orders`
         : 'No transit data recorded'}
+      badgeText={slaThresholdDays !== null ? `${slaThresholdDays}d SLA` : ''}
+      badgeType="neutral"
     />
     <MetricCard
       label="On-Time SLA Rate"
@@ -329,6 +478,8 @@
       label="Active Regions"
       value={activeRegionSummary.count.toLocaleString()}
       subtext={activeRegionSummary.subtext}
+      badgeText="US States"
+      badgeType="neutral"
     />
   </div>
 
@@ -343,8 +494,8 @@
         </div>
       </div>
 
-      {#if fulfillmentSla.length === 0}
-        <div class="empty-state">No fulfillment SLA data available yet.</div>
+      {#if sortedSlaRows.length === 0}
+        <div class="empty-state">No fulfillment SLA data available for this selection.</div>
       {:else}
         <EChart option={latencyOption} height="280px" {isDark} />
       {/if}
