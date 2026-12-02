@@ -168,14 +168,35 @@
     let totalTrackedOrders = 0;
     let weightedTransitSum = 0;
     let breachOrders = 0;
+    let breachRevenue = 0;
 
     for (const row of aggregatedSla) {
       const orders = Number(row.order_count) || 0;
       const days = Number(row.transit_days) || 0;
+      const rev = Number(row.gross_revenue) || 0;
       totalTrackedOrders += orders;
       weightedTransitSum += days * orders;
       if (row.is_sla_breach) {
         breachOrders += orders;
+        breachRevenue += rev;
+      }
+    }
+
+    let p50TransitDays = null;
+    let p90TransitDays = null;
+    if (totalTrackedOrders > 0) {
+      const p50Target = Math.ceil(totalTrackedOrders * 0.5);
+      const p90Target = Math.ceil(totalTrackedOrders * 0.9);
+      let running = 0;
+      for (const row of aggregatedSla) {
+        running += Number(row.order_count) || 0;
+        const days = Number(row.transit_days) || 0;
+        if (p50TransitDays === null && running >= p50Target) {
+          p50TransitDays = days;
+        }
+        if (p90TransitDays === null && running >= p90Target) {
+          p90TransitDays = days;
+        }
       }
     }
 
@@ -187,8 +208,11 @@
     return {
       totalTrackedOrders,
       breachOrders,
+      breachRevenue,
       onTimeOrders,
       avgTransitDays,
+      p50TransitDays,
+      p90TransitDays,
       onTimeRate,
       breachRate,
     };
@@ -455,7 +479,7 @@
       label="Avg Transit Time"
       value={slaStats.avgTransitDays !== null ? `${slaStats.avgTransitDays.toFixed(1)}d` : '-'}
       subtext={slaStats.totalTrackedOrders > 0
-        ? `Across ${slaStats.totalTrackedOrders.toLocaleString()} tracked orders`
+        ? `P50: ${slaStats.p50TransitDays}d | P90: ${slaStats.p90TransitDays}d (${slaStats.totalTrackedOrders.toLocaleString()} orders)`
         : 'No transit data recorded'}
       badgeText={slaThresholdDays !== null ? `${slaThresholdDays}d SLA` : ''}
       badgeType="neutral"
@@ -474,9 +498,11 @@
     <MetricCard
       label="SLA Breaches"
       value={slaStats.totalTrackedOrders > 0 ? slaStats.breachOrders.toLocaleString() : '-'}
-      subtext={slaThresholdDays !== null
-        ? `> ${slaThresholdDays}d delivery`
-        : 'Exceeds SLA target'}
+      subtext={slaStats.breachOrders > 0
+        ? `${formatCurrency(slaStats.breachRevenue)} revenue delayed (> ${slaThresholdDays ?? '-'}d)`
+        : slaThresholdDays !== null
+          ? `> ${slaThresholdDays}d delivery`
+          : 'Exceeds SLA target'}
       badgeText={slaStats.totalTrackedOrders > 0
         ? slaStats.breachOrders > 0
           ? `${slaStats.breachRate.toFixed(1)}% breach`
