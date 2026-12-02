@@ -1,6 +1,7 @@
 <script>
   import EChart from '../components/EChart.svelte';
   import { readChartColors } from '../chartTheme.js';
+  import { downloadCsv } from '../csv.js';
 
   let {
     customers = [],
@@ -274,6 +275,27 @@
     const start = (safePage - 1) * pageSize;
     return filteredCustomers.slice(start, start + pageSize);
   });
+
+  function exportCustomersCsv() {
+    downloadCsv(
+      `customers-${selectedCohort}-${segmentFilter}.csv`,
+      [
+        { label: 'customer_id', key: 'customer_id' },
+        { label: 'customer_email', key: 'customer_email' },
+        { label: 'rfm_segment', key: 'rfm_segment' },
+        { label: 'r_score', key: 'r_score' },
+        { label: 'f_score', key: 'f_score' },
+        { label: 'm_score', key: 'm_score' },
+        { label: 'recency_days', key: 'recency_days' },
+        { label: 'acquisition_cohort', key: 'acquisition_cohort' },
+        { label: 'first_order_date', key: 'first_order_date' },
+        { label: 'last_order_date', key: 'last_order_date' },
+        { label: 'lifetime_orders', key: 'lifetime_orders' },
+        { label: 'lifetime_spend', key: 'lifetime_spend' },
+      ],
+      filteredCustomers
+    );
+  }
 </script>
 
 <div class="view-content">
@@ -396,6 +418,15 @@
             </button>
           {/each}
         </div>
+
+        <button
+          type="button"
+          class="btn"
+          disabled={filteredCustomers.length === 0}
+          onclick={exportCustomersCsv}
+        >
+          Export CSV
+        </button>
       </div>
     </div>
 

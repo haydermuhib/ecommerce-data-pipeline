@@ -2,6 +2,7 @@
   import MetricCard from '../components/MetricCard.svelte';
   import EChart from '../components/EChart.svelte';
   import { readChartColors } from '../chartTheme.js';
+  import { downloadCsv } from '../csv.js';
 
   let {
     products = [],
@@ -164,6 +165,23 @@
     const start = (safePage - 1) * pageSize;
     return filteredProducts.slice(start, start + pageSize);
   });
+
+  function exportProductsCsv() {
+    downloadCsv(
+      `merchandising-${selectedMonth}.csv`,
+      [
+        { label: 'product_id', key: 'product_id' },
+        { label: 'product_title', key: 'product_title' },
+        { label: 'units_sold', key: 'units_sold' },
+        { label: 'order_count', key: 'order_count' },
+        { label: 'avg_unit_price', value: (r) => Number(r.avg_unit_price || 0).toFixed(2) },
+        { label: 'gross_revenue', value: (r) => Number(r.gross_revenue || 0).toFixed(2) },
+        { label: 'revenue_share_pct', value: (r) => Number(r.revenue_share_pct || 0).toFixed(2) },
+        { label: 'cumulative_revenue_pct', value: (r) => Number(r.cumulative_revenue_pct || 0).toFixed(2) },
+      ],
+      filteredProducts
+    );
+  }
 
   let paretoOption = $derived.by(() => {
     void isDark;
@@ -376,16 +394,26 @@
         <p class="view-sub">Ordered by gross revenue across settled line items</p>
       </div>
 
-      <div class="search-input-wrap">
-        <input
-          type="text"
-          placeholder="Search product title or ID..."
-          bind:value={filters.searchQuery}
-          oninput={() => {
-            filters.currentPage = 1;
-          }}
-          class="search-input"
-        />
+      <div class="toolbar-controls">
+        <div class="search-input-wrap">
+          <input
+            type="text"
+            placeholder="Search product title or ID..."
+            bind:value={filters.searchQuery}
+            oninput={() => {
+              filters.currentPage = 1;
+            }}
+            class="search-input"
+          />
+        </div>
+        <button
+          type="button"
+          class="btn"
+          disabled={filteredProducts.length === 0}
+          onclick={exportProductsCsv}
+        >
+          Export CSV
+        </button>
       </div>
     </div>
 

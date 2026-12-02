@@ -2,6 +2,7 @@
   import MetricCard from '../components/MetricCard.svelte';
   import EChart from '../components/EChart.svelte';
   import { readChartColors } from '../chartTheme.js';
+  import { downloadCsv } from '../csv.js';
 
   let {
     fulfillmentSla = [],
@@ -288,6 +289,23 @@
     return filteredRegions.slice(start, start + pageSize);
   });
 
+  function exportRegionsCsv() {
+    downloadCsv(
+      `regional-fulfillment-${selectedMonth}.csv`,
+      [
+        { label: 'province', key: 'province' },
+        { label: 'province_code', key: 'province_code' },
+        { label: 'total_orders', key: 'total_orders' },
+        { label: 'tracked_orders', key: 'tracked_orders' },
+        { label: 'gross_revenue', value: (r) => Number(r.gross_revenue || 0).toFixed(2) },
+        { label: 'avg_transit_days', value: (r) => (r.avg_transit_days != null ? Number(r.avg_transit_days).toFixed(2) : '') },
+        { label: 'sla_breach_orders', key: 'sla_breach_orders' },
+        { label: 'on_time_pct', value: (r) => { const p = regionOnTimePct(r); return p !== null ? p.toFixed(1) : ''; } },
+      ],
+      filteredRegions
+    );
+  }
+
   let latencyOption = $derived.by(() => {
     void isDark;
     const c = readChartColors();
@@ -560,16 +578,26 @@
         <p class="view-sub">Fulfillment speed and revenue breakdown by destination state</p>
       </div>
 
-      <div class="search-input-wrap">
-        <input
-          type="text"
-          placeholder="Search state or code..."
-          bind:value={filters.searchQuery}
-          oninput={() => {
-            filters.currentPage = 1;
-          }}
-          class="search-input"
-        />
+      <div class="toolbar-controls">
+        <div class="search-input-wrap">
+          <input
+            type="text"
+            placeholder="Search state or code..."
+            bind:value={filters.searchQuery}
+            oninput={() => {
+              filters.currentPage = 1;
+            }}
+            class="search-input"
+          />
+        </div>
+        <button
+          type="button"
+          class="btn"
+          disabled={filteredRegions.length === 0}
+          onclick={exportRegionsCsv}
+        >
+          Export CSV
+        </button>
       </div>
     </div>
 

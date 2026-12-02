@@ -1,6 +1,8 @@
 <script>
   import EChart from "../components/EChart.svelte";
+  import MetricCard from "../components/MetricCard.svelte";
   import { readChartColors } from "../chartTheme.js";
+  import { downloadCsv } from "../csv.js";
 
   let {
     orders = [],
@@ -129,6 +131,86 @@
     }
     return result;
   });
+
+  let firstPaidOrderByCustomer = $derived.by(() => {
+    const firstMap = new Map();
+    for (const o of orders) {
+      if (o.financial_status !== "paid" || o.customer_id == null) continue;
+      const cid = String(o.customer_id);
+      const ts = toDate(o.order_timestamp)?.getTime() ?? 0;
+      const oid = String(o.order_id);
+      const prev = firstMap.get(cid);
+      if (!prev || ts < prev.ts || (ts === prev.ts && oid < prev.oid)) {
+        firstMap.set(cid, { ts, oid });
+      }
+    }
+    return firstMap;
+  });
+
+  let orderSummaryStats = $derived.by(() => {
+    let totalItems = 0;
+    let multiItemOrders = 0;
+    let paidRevenue = 0;
+    let paidOrders = 0;
+    let repeatRevenue = 0;
+    let newRevenue = 0;
+
+    for (const o of scopedOrders) {
+      const items = Number(o.item_count) || 0;
+      totalItems += items;
+      if (items >= 2) multiItemOrders += 1;
+
+      if (o.financial_status === "paid") {
+        const net = Number(o.net_revenue) || 0;
+        paidRevenue += net;
+        paidOrders += 1;
+        const cid = o.customer_id != null ? String(o.customer_id) : null;
+        const first = cid ? firstPaidOrderByCustomer.get(cid) : null;
+        if (first && first.oid !== String(o.order_id)) {
+          repeatRevenue += net;
+        } else {
+          newRevenue += net;
+        }
+      }
+    }
+
+    const avgItems = scopedOrders.length > 0 ? totalItems / scopedOrders.length : 0;
+    const multiItemPct =
+      scopedOrders.length > 0 ? Math.round((multiItemOrders / scopedOrders.length) * 100) : 0;
+    const repeatSharePct = paidRevenue > 0 ? Math.round((repeatRevenue / paidRevenue) * 100) : 0;
+
+    return {
+      totalCount: scopedOrders.length,
+      paidOrders,
+      paidRevenue,
+      avgItems,
+      multiItemPct,
+      repeatRevenue,
+      newRevenue,
+      repeatSharePct,
+    };
+  });
+
+  function exportOrdersCsv() {
+    downloadCsv(
+      `orders-${selectedMonth}-${selectedRegion}.csv`,
+      [
+        { label: "order_id", key: "order_id" },
+        { label: "customer_id", key: "customer_id" },
+        { label: "customer_email", key: "customer_email" },
+        { label: "order_timestamp", key: "order_timestamp" },
+        { label: "order_month", key: "order_month" },
+        { label: "province", key: "province" },
+        { label: "province_code", key: "province_code" },
+        { label: "transit_days", key: "transit_days" },
+        { label: "financial_status", key: "financial_status" },
+        { label: "item_count", key: "item_count" },
+        { label: "total_amount", key: "total_amount" },
+        { label: "net_revenue", key: "net_revenue" },
+      ],
+      scopedOrders,
+    );
+  }
 
   let orderAnalytics = $derived.by(() => {
     const regionCounts = new Map();
@@ -405,6 +487,37 @@
     </div>
   </div>
 
+  <div class="statbar" style="margin-bottom: 0;">
+    <MetricCard
+      label="Filtered Orders"
+      value={orderSummaryStats.totalCount.toLocaleString()}
+      subtext="{orderSummaryStats.paidOrders} settled transactions"
+      badgeText={selectedMonth === "all" ? "All Time" : selectedMonth}
+      badgeType="neutral"
+    />
+    <MetricCard
+      label="Settled Revenue"
+      value={formatCurrency(orderSummaryStats.paidRevenue)}
+      subtext="Paid order net volume"
+      badgeText="Paid"
+      badgeType="up"
+    />
+    <MetricCard
+      label="Avg Items / Order"
+      value={orderSummaryStats.totalCount > 0 ? orderSummaryStats.avgItems.toFixed(2) : "-"}
+      subtext="{orderSummaryStats.multiItemPct}% multi-item baskets"
+      badgeText="Basket"
+      badgeType="neutral"
+    />
+    <MetricCard
+      label="Repeat Buyer Revenue"
+      value="{orderSummaryStats.repeatSharePct}%"
+      subtext="{formatCurrency(orderSummaryStats.repeatRevenue)} repeat vs {formatCurrency(orderSummaryStats.newRevenue)} new"
+      badgeText={orderSummaryStats.repeatSharePct >= 30 ? "Repeat" : "Acquisition"}
+      badgeType="neutral"
+    />
+  </div>
+
   <div class="orders-charts-grid">
     <div class="glass-panel chart-card">
       <div class="chart-card-head">
@@ -518,6 +631,15 @@
           Refunded
         </button>
       </div>
+
+      <button
+        type="button"
+        class="btn"
+        disabled={scopedOrders.length === 0}
+        onclick={exportOrdersCsv}
+      >
+        Export CSV
+      </button>
     </div>
   </div>
 

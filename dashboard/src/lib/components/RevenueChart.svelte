@@ -4,6 +4,7 @@
 
   let { data = [], isDark = true } = $props();
   let timeFilter = $state('all');
+  let granularity = $state('daily');
 
   let filteredData = $derived.by(() => {
     if (!data || data.length === 0) return [];
@@ -34,18 +35,47 @@
     return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
   }
 
+  let seriesRows = $derived.by(() => {
+    const list = filteredData;
+    if (granularity === 'daily') {
+      return list.map((d) => ({
+        label: formatIsoDate(d.order_date),
+        revenue: Number(d.gross_revenue) || 0,
+        orders: Number(d.total_orders) || 0,
+      }));
+    }
+
+    const byMonth = new Map();
+    for (const d of list) {
+      const iso = formatIsoDate(d.order_date);
+      if (iso.length < 7) continue;
+      const ym = iso.slice(0, 7);
+      const prev = byMonth.get(ym);
+      const rev = Number(d.gross_revenue) || 0;
+      const ord = Number(d.total_orders) || 0;
+      if (!prev) {
+        byMonth.set(ym, { label: ym, revenue: rev, orders: ord });
+      } else {
+        prev.revenue += rev;
+        prev.orders += ord;
+      }
+    }
+    return Array.from(byMonth.values()).sort((a, b) => a.label.localeCompare(b.label));
+  });
+
   let chartOption = $derived.by(() => {
     void isDark;
     const c = readChartColors();
-    const list = filteredData;
-    const dates = list.map((d) => formatIsoDate(d.order_date));
-    const revenues = list.map((d) => Number(d.gross_revenue) || 0);
-    const orders = list.map((d) => Number(d.total_orders) || 0);
+    const list = seriesRows;
+    const dates = list.map((d) => d.label);
+    const revenues = list.map((d) => Number(d.revenue.toFixed(2)));
+    const orders = list.map((d) => d.orders);
+    const isMonthly = granularity === 'monthly';
 
     return {
       animationDuration: 300,
       textStyle: { fontFamily: 'Urbanist, sans-serif' },
-      grid: { top: 18, right: 16, bottom: 52, left: 16, containLabel: true },
+      grid: { top: 18, right: 16, bottom: isMonthly ? 28 : 52, left: 16, containLabel: true },
       tooltip: {
         trigger: 'axis',
         confine: true,
@@ -54,7 +84,7 @@
         borderWidth: 1,
         textStyle: { color: c.text, fontSize: 12 },
         axisPointer: {
-          type: 'line',
+          type: isMonthly ? 'shadow' : 'line',
           lineStyle: { color: c.faint, type: 'dashed' },
         },
         formatter: (params) => {
@@ -69,14 +99,14 @@
       xAxis: {
         type: 'category',
         data: dates,
-        boundaryGap: false,
+        boundaryGap: isMonthly,
         axisLine: { lineStyle: { color: c.line } },
         axisTick: { show: false },
         axisLabel: {
           color: c.faint,
           fontSize: 11,
           hideOverlap: true,
-          formatter: (val) => formatAxisDate(val),
+          formatter: (val) => (isMonthly ? val : formatAxisDate(val)),
         },
       },
       yAxis: {
@@ -89,29 +119,38 @@
         },
         splitLine: { lineStyle: { color: c.line, type: 'dashed' } },
       },
-      dataZoom: [
-        { type: 'inside', throttle: 50 },
-        {
-          type: 'slider',
-          height: 16,
-          bottom: 6,
-          borderColor: c.line,
-          fillerColor: isDark ? 'rgba(56, 189, 248, 0.14)' : 'rgba(2, 132, 199, 0.14)',
-          handleStyle: { color: c.primary },
-          textStyle: { color: c.faint, fontSize: 10 },
-        },
-      ],
+      dataZoom: isMonthly
+        ? []
+        : [
+            { type: 'inside', throttle: 50 },
+            {
+              type: 'slider',
+              height: 16,
+              bottom: 6,
+              borderColor: c.line,
+              fillerColor: isDark ? 'rgba(56, 189, 248, 0.14)' : 'rgba(2, 132, 199, 0.14)',
+              handleStyle: { color: c.primary },
+              textStyle: { color: c.faint, fontSize: 10 },
+            },
+          ],
       series: [
-        {
-          type: 'line',
-          data: revenues,
-          smooth: false,
-          showSymbol: list.length <= 1,
-          symbolSize: 7,
-          lineStyle: { color: c.primary, width: 2 },
-          itemStyle: { color: c.primary },
-          areaStyle: { color: c.primary, opacity: 0.08 },
-        },
+        isMonthly
+          ? {
+              type: 'bar',
+              data: revenues,
+              barMaxWidth: 28,
+              itemStyle: { color: c.primary, borderRadius: [4, 4, 0, 0] },
+            }
+          : {
+              type: 'line',
+              data: revenues,
+              smooth: false,
+              showSymbol: list.length <= 1,
+              symbolSize: 7,
+              lineStyle: { color: c.primary, width: 2 },
+              itemStyle: { color: c.primary },
+              areaStyle: { color: c.primary, opacity: 0.08 },
+            },
       ],
     };
   });
@@ -121,13 +160,24 @@
   <div class="chart-header">
     <div>
       <h3 class="chart-title">Revenue Trajectory</h3>
-      <p class="chart-subtitle">Daily commercial gross revenue from live order stream</p>
+      <p class="chart-subtitle">
+        {granularity === 'monthly'
+          ? 'Monthly commercial gross revenue across seasonal cycles'
+          : 'Daily commercial gross revenue from live order stream'}
+      </p>
     </div>
 
-    <div class="time-filters">
-      <button type="button" class="filter-btn" class:is-active={timeFilter === '30d'} onclick={() => (timeFilter = '30d')}>30D</button>
-      <button type="button" class="filter-btn" class:is-active={timeFilter === '60d'} onclick={() => (timeFilter = '60d')}>60D</button>
-      <button type="button" class="filter-btn" class:is-active={timeFilter === 'all'} onclick={() => (timeFilter = 'all')}>All Time</button>
+    <div class="chart-actions">
+      <div class="time-filters">
+        <button type="button" class="filter-btn" class:is-active={granularity === 'daily'} onclick={() => (granularity = 'daily')}>Daily</button>
+        <button type="button" class="filter-btn" class:is-active={granularity === 'monthly'} onclick={() => (granularity = 'monthly')}>Monthly</button>
+      </div>
+
+      <div class="time-filters">
+        <button type="button" class="filter-btn" class:is-active={timeFilter === '30d'} onclick={() => (timeFilter = '30d')}>30D</button>
+        <button type="button" class="filter-btn" class:is-active={timeFilter === '60d'} onclick={() => (timeFilter = '60d')}>60D</button>
+        <button type="button" class="filter-btn" class:is-active={timeFilter === 'all'} onclick={() => (timeFilter = 'all')}>All Time</button>
+      </div>
     </div>
   </div>
 
@@ -148,6 +198,13 @@
     justify-content: space-between;
     gap: 12px;
     flex-wrap: wrap;
+  }
+
+  .chart-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
   }
 
   .chart-title {
