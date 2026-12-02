@@ -149,6 +149,8 @@ body {
 /* Navigation tabs */
 .tabs-nav {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
@@ -236,8 +238,13 @@ body {
   transition: background-color 0.15s var(--ease), color 0.15s var(--ease);
 }
 
-.btn:hover {
+.btn:hover:not(:disabled) {
   background: var(--surface-hover);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .btn--primary {

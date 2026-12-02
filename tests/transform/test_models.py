@@ -316,6 +316,132 @@ def test_mart_regional_sales_metrics(sample_orders_json, tmp_path):
     ]
 
 
+def test_mart_regional_sales_tracked_orders_mixed_transit_tags(tmp_path):
+    raw_file = tmp_path / "regional_mixed_orders.json"
+    orders = [
+        {
+            "id": 501,
+            "created_at": "2024-03-01T10:00:00Z",
+            "total_price": "100.00",
+            "financial_status": "paid",
+            "tags": "transit_days_2",
+            "customer": {"id": 51, "email": "c51@example.com"},
+            "shipping_address": {"province": "California", "province_code": "CA"},
+            "line_items": [],
+        },
+        {
+            "id": 502,
+            "created_at": "2024-03-02T10:00:00Z",
+            "total_price": "150.00",
+            "financial_status": "paid",
+            "tags": "transit_days_6",
+            "customer": {"id": 52, "email": "c52@example.com"},
+            "shipping_address": {"province": "California", "province_code": "CA"},
+            "line_items": [],
+        },
+        {
+            "id": 503,
+            "created_at": "2024-03-03T10:00:00Z",
+            "total_price": "50.00",
+            "financial_status": "paid",
+            "tags": "vip_customer",
+            "customer": {"id": 53, "email": "c53@example.com"},
+            "shipping_address": {"province": "California", "province_code": "CA"},
+            "line_items": [],
+        },
+        {
+            "id": 504,
+            "created_at": "2024-03-04T10:00:00Z",
+            "total_price": "80.00",
+            "financial_status": "paid",
+            "tags": None,
+            "customer": {"id": 54, "email": "c54@example.com"},
+            "shipping_address": {"province": "Oregon", "province_code": "OR"},
+            "line_items": [],
+        },
+    ]
+    with open(raw_file, "w", encoding="utf-8") as f:
+        json.dump(orders, f)
+
+    output_dir = tmp_path / "marts"
+    cfg = AnalyticsConfig(sla_threshold_days=4)
+    build_analytical_marts(raw_json_path=str(raw_file), output_dir=str(output_dir), config=cfg)
+
+    con = duckdb.connect()
+    rows = con.execute(
+        f"SELECT province, province_code, total_orders, tracked_orders, gross_revenue, avg_transit_days, sla_breach_orders "
+        f"FROM read_parquet('{output_dir / 'shared' / 'mart_regional_sales.parquet'}')"
+    ).fetchall()
+    con.close()
+
+    assert rows == [
+        ("California", "CA", 3, 2, 300.0, 4.0, 1),
+        ("Oregon", "OR", 1, 0, 80.0, None, 0),
+    ]
+
+
+def test_mart_product_performance_pareto_tie_breaker_monotonicity(tmp_path):
+    raw_file = tmp_path / "pareto_tie_orders.json"
+    orders = [
+        {
+            "id": 601,
+            "created_at": "2024-03-01T10:00:00Z",
+            "total_price": "200.00",
+            "financial_status": "paid",
+            "customer": {"id": 61, "email": "c61@example.com"},
+            "line_items": [
+                {"id": 6001, "product_id": 1001, "title": "Alpha Widget", "price": "50.00", "quantity": 2},
+                {"id": 6002, "product_id": 1002, "title": "Beta Widget", "price": "20.00", "quantity": 5},
+            ],
+        }
+    ]
+    with open(raw_file, "w", encoding="utf-8") as f:
+        json.dump(orders, f)
+
+    output_dir = tmp_path / "marts"
+    build_analytical_marts(raw_json_path=str(raw_file), output_dir=str(output_dir))
+
+    con = duckdb.connect()
+    rows = con.execute(
+        f"SELECT product_id, product_title, units_sold, gross_revenue, cumulative_revenue_pct "
+        f"FROM read_parquet('{output_dir / 'shared' / 'mart_product_performance.parquet'}')"
+    ).fetchall()
+    con.close()
+
+    assert rows == [
+        (1002, "Beta Widget", 5, 100.0, 50.0),
+        (1001, "Alpha Widget", 2, 100.0, 100.0),
+    ]
+    assert all(rows[i][4] <= rows[i + 1][4] for i in range(len(rows) - 1))
+
+
+def test_dim_customers_rfm_five_quantiles_r_score_3_maps_to_at_risk(tmp_path):
+    raw_file = tmp_path / "rfm_5_quantiles.json"
+    orders = [
+        {"id": 701, "created_at": "2024-03-05T00:00:00Z", "total_price": "50.00", "financial_status": "paid", "customer": {"id": 1, "email": "c1@example.com"}, "line_items": []},
+        {"id": 702, "created_at": "2024-03-04T00:00:00Z", "total_price": "40.00", "financial_status": "paid", "customer": {"id": 2, "email": "c2@example.com"}, "line_items": []},
+        {"id": 703, "created_at": "2024-03-03T00:00:00Z", "total_price": "10.00", "financial_status": "paid", "customer": {"id": 3, "email": "c3@example.com"}, "line_items": []},
+        {"id": 704, "created_at": "2024-03-02T00:00:00Z", "total_price": "30.00", "financial_status": "paid", "customer": {"id": 4, "email": "c4@example.com"}, "line_items": []},
+        {"id": 705, "created_at": "2024-03-01T00:00:00Z", "total_price": "20.00", "financial_status": "paid", "customer": {"id": 5, "email": "c5@example.com"}, "line_items": []},
+    ]
+    with open(raw_file, "w", encoding="utf-8") as f:
+        json.dump(orders, f)
+
+    output_dir = tmp_path / "marts"
+    cfg = AnalyticsConfig(rfm_quantiles=5)
+    build_analytical_marts(raw_json_path=str(raw_file), output_dir=str(output_dir), config=cfg)
+
+    con = duckdb.connect()
+    row = con.execute(
+        f"SELECT r_score, f_score, m_score, rfm_segment "
+        f"FROM read_parquet('{output_dir / 'admin' / 'dim_customers.parquet'}') "
+        f"WHERE customer_id = 3"
+    ).fetchone()
+    con.close()
+
+    assert row == (3, 1, 1, "At-Risk")
+
+
 def test_missing_optional_fields_and_empty_line_items_do_not_crash(tmp_path):
     raw_file = tmp_path / "minimal_orders.json"
     orders = [

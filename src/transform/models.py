@@ -212,7 +212,7 @@ def build_analytical_marts(
                     WHEN lifetime_orders >= 2 AND r_score >= {top_cutoff} AND f_score >= {top_cutoff} AND m_score >= {top_cutoff} THEN 'Champions'
                     WHEN lifetime_orders >= 2 AND r_score >= 2 AND f_score >= 2 THEN 'Loyalists'
                     WHEN r_score >= {top_cutoff} THEN 'Potential'
-                    WHEN r_score = 2 OR (lifetime_orders >= 2 AND r_score = 1) THEN 'At-Risk'
+                    WHEN r_score >= 2 OR (lifetime_orders >= 2 AND r_score = 1) THEN 'At-Risk'
                     ELSE 'Churned'
                 END AS rfm_segment
             FROM customer_scores;
@@ -341,14 +341,14 @@ def build_analytical_marts(
                     ROUND(100.0 * gross_revenue / NULLIF(SUM(gross_revenue) OVER (), 0), 2) AS revenue_share_pct,
                     ROUND(
                         100.0 * SUM(gross_revenue) OVER (
-                            ORDER BY gross_revenue DESC, product_id ASC, product_title ASC
+                            ORDER BY gross_revenue DESC, units_sold DESC, product_id ASC, product_title ASC
                             ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
                         ) / NULLIF(SUM(gross_revenue) OVER (), 0),
                         2
                     ) AS cumulative_revenue_pct,
                     CAST({cfg.pareto_focus_pct} AS INTEGER) AS pareto_focus_pct
                 FROM product_agg
-                ORDER BY gross_revenue DESC, units_sold DESC, product_id ASC
+                ORDER BY gross_revenue DESC, units_sold DESC, product_id ASC, product_title ASC
             ) TO '{shared_dir}/mart_product_performance.parquet' (FORMAT PARQUET);
         """)
 
@@ -373,13 +373,14 @@ def build_analytical_marts(
                     province,
                     province_code,
                     COUNT(order_id) AS total_orders,
+                    COUNT(transit_days) AS tracked_orders,
                     ROUND(SUM(CASE WHEN financial_status = 'paid' THEN total_amount ELSE 0.0 END), 2) AS gross_revenue,
                     ROUND(AVG(transit_days), 2) AS avg_transit_days,
                     SUM(CASE WHEN transit_days IS NOT NULL AND transit_days > {cfg.sla_threshold_days} THEN 1 ELSE 0 END) AS sla_breach_orders,
                     CAST({cfg.sla_threshold_days} AS INTEGER) AS sla_threshold_days
                 FROM stg_orders
                 GROUP BY province, province_code
-                ORDER BY gross_revenue DESC, total_orders DESC, province ASC
+                ORDER BY gross_revenue DESC, total_orders DESC, province ASC, province_code ASC
             ) TO '{shared_dir}/mart_regional_sales.parquet' (FORMAT PARQUET);
         """)
 

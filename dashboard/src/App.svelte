@@ -85,6 +85,7 @@
         `
         WITH bounds AS (
           SELECT
+            MIN(order_date) AS min_date,
             MAX(order_date) AS max_date,
             COALESCE(MAX(trailing_window_days), 0) AS w
           FROM mart_commercial_overview
@@ -101,6 +102,11 @@
             ELSE 0
           END AS aov,
           MAX(b.w) AS trailing_window_days,
+          (
+            MAX(b.min_date) IS NOT NULL
+            AND MAX(b.w) > 0
+            AND DATE_DIFF('day', MAX(b.min_date), MAX(b.max_date)) >= (2 * MAX(b.w) - 1)
+          ) AS has_full_prior_window,
           COALESCE(SUM(CASE
             WHEN m.order_date > b.max_date - CAST(b.w AS INTEGER)
               THEN m.gross_revenue ELSE 0
@@ -133,7 +139,7 @@
       if (isStale()) return;
 
       const nextProductPerformance = await queryDuckDB(
-        `SELECT * FROM mart_product_performance ORDER BY gross_revenue DESC, units_sold DESC, product_id ASC;`,
+        `SELECT * FROM mart_product_performance ORDER BY gross_revenue DESC, units_sold DESC, product_id ASC, product_title ASC;`,
         token,
         role
       );
@@ -147,7 +153,7 @@
       if (isStale()) return;
 
       const nextRegionalSales = await queryDuckDB(
-        `SELECT * FROM mart_regional_sales ORDER BY gross_revenue DESC, total_orders DESC, province ASC;`,
+        `SELECT * FROM mart_regional_sales ORDER BY gross_revenue DESC, total_orders DESC, province ASC, province_code ASC;`,
         token,
         role
       );
@@ -220,8 +226,9 @@
         const currRev = Number(o.current_period_rev) || 0;
         const priorRev = Number(o.prior_period_rev) || 0;
         const windowDays = Number(o.trailing_window_days) || 0;
+        const hasFullPriorWindow = Boolean(o.has_full_prior_window);
         const revenueGrowthPct =
-          windowDays > 0 && priorRev > 0
+          hasFullPriorWindow && windowDays > 0 && priorRev > 0
             ? Math.round(((currRev - priorRev) / priorRev) * 1000) / 10
             : null;
 

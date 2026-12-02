@@ -15,6 +15,12 @@
     return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
   }
 
+  function statusBadge(status) {
+    if (status === 'paid') return 'up';
+    if (status === 'partially_refunded') return 'warn';
+    return 'down';
+  }
+
   let canViewTransactions = $derived(role === 'analyst' || role === 'admin');
   let hasGrowth = $derived(
     metrics.revenueGrowthPct !== null && metrics.revenueGrowthPct !== undefined
@@ -113,7 +119,7 @@
                 </td>
                 <td>{formatDate(ord.order_timestamp)}</td>
                 <td>
-                  <span class="badge badge--{ord.financial_status === 'paid' ? 'up' : ord.financial_status === 'partially_refunded' ? 'warn' : 'down'}">
+                  <span class="badge badge--{statusBadge(ord.financial_status)}">
                     {ord.financial_status}
                   </span>
                 </td>

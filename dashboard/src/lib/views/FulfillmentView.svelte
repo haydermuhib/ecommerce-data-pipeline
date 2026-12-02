@@ -42,12 +42,10 @@
   }
 
   function regionOnTimePct(region) {
-    const totalOrders = Number(region?.total_orders) || 0;
-    const hasTransit = region?.avg_transit_days !== null && region?.avg_transit_days !== undefined;
-    if (totalOrders <= 0 || !hasTransit) return null;
+    const trackedOrders = Number(region?.tracked_orders) || 0;
+    if (trackedOrders <= 0) return null;
     const breaches = Number(region?.sla_breach_orders) || 0;
-    const onTime = Math.max(0, totalOrders - breaches);
-    return Math.min(100, (onTime / totalOrders) * 100);
+    return Math.min(100, (Math.max(0, trackedOrders - breaches) / trackedOrders) * 100);
   }
 
   function onTimeBadgeType(pct) {
@@ -129,7 +127,8 @@
         (a, b) =>
           (Number(b.gross_revenue) || 0) - (Number(a.gross_revenue) || 0) ||
           (Number(b.total_orders) || 0) - (Number(a.total_orders) || 0) ||
-          String(a.province || '').localeCompare(String(b.province || ''))
+          String(a.province || '').localeCompare(String(b.province || '')) ||
+          String(a.province_code || '').localeCompare(String(b.province_code || ''))
       )
       .slice(0, 10)
   );
@@ -311,7 +310,7 @@
       badgeText={slaStats.onTimeRate !== null
         ? `${slaStats.onTimeOrders.toLocaleString()} on-time`
         : ''}
-      badgeType="up"
+      badgeType={onTimeBadgeType(slaStats.onTimeRate)}
     />
     <MetricCard
       label="SLA Breaches"

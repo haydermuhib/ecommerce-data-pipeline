@@ -63,7 +63,11 @@
 
   let coreParetoIds = $derived.by(() => {
     if (coreParetoCount === null) return new Set();
-    return new Set(products.slice(0, coreParetoCount).map((p) => String(p.product_id)));
+    return new Set(
+      products
+        .slice(0, coreParetoCount)
+        .map((p) => `${p.product_id ?? ''}::${p.product_title ?? ''}`)
+    );
   });
 
   let filteredProducts = $derived.by(() => {
@@ -88,7 +92,7 @@
     const c = readChartColors();
     const chartRows = products;
     const titles = chartRows.map(
-      (p) => p.product_title || `SKU #${Number(p.product_id)}`
+      (p) => p.product_title || `SKU #${String(p.product_id ?? '-')}`
     );
     const revenues = chartRows.map((p) => Number(p.gross_revenue) || 0);
     const cumulativePcts = chartRows.map((p) =>
@@ -118,7 +122,7 @@
           const row = chartRows[item.dataIndex];
           if (!row) return '';
           return [
-            `<div style="font-weight:600;margin-bottom:4px;">${escapeHtml(row.product_title)}</div>`,
+            `<div style="font-weight:600;margin-bottom:4px;">${escapeHtml(row.product_title || 'Unknown Product')}</div>`,
             `<div>Gross Revenue: ${formatCurrency(row.gross_revenue)}</div>`,
             `<div>Revenue Share: ${Number(row.revenue_share_pct || 0).toFixed(1)}%</div>`,
             `<div>Cumulative Share: ${Number(row.cumulative_revenue_pct || 0).toFixed(1)}%</div>`,
@@ -185,6 +189,7 @@
           yAxisIndex: 1,
           data: cumulativePcts,
           smooth: false,
+          showSymbol: chartRows.length <= 24,
           symbol: 'circle',
           symbolSize: 6,
           lineStyle: { color: c.up, width: 2 },
@@ -277,7 +282,7 @@
               <td>
                 <div class="product-cell">
                   <span class="product-title">{prod.product_title || '-'}</span>
-                  <span class="product-id num">#{Number(prod.product_id)}</span>
+                  <span class="product-id num">#{String(prod.product_id ?? '-')}</span>
                 </div>
               </td>
               <td class="num-cell num">{(Number(prod.units_sold) || 0).toLocaleString()}</td>
@@ -287,7 +292,7 @@
               <td class="num-cell num">{Number(prod.revenue_share_pct || 0).toFixed(1)}%</td>
               <td class="num-cell num">
                 <span
-                  class="badge badge--{coreParetoIds.has(String(prod.product_id)) ? 'up' : 'neutral'}"
+                  class="badge badge--{coreParetoIds.has(`${prod.product_id ?? ''}::${prod.product_title ?? ''}`) ? 'up' : 'neutral'}"
                 >
                   {Number(prod.cumulative_revenue_pct || 0).toFixed(1)}%
                 </span>

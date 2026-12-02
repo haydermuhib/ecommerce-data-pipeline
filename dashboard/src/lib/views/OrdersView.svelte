@@ -51,8 +51,9 @@
   });
 
   let totalPages = $derived(Math.ceil(filteredOrders().length / pageSize) || 1);
+  let safePage = $derived(Math.min(currentPage, totalPages));
   let paginatedOrders = $derived(() => {
-    const start = (currentPage - 1) * pageSize;
+    const start = (safePage - 1) * pageSize;
     return filteredOrders().slice(start, start + pageSize);
   });
 </script>
@@ -72,6 +73,9 @@
           type="text"
           placeholder="Search order ID or email..."
           bind:value={searchQuery}
+          oninput={() => {
+            currentPage = 1;
+          }}
           class="search-input"
         />
       </div>
@@ -153,7 +157,13 @@
             <td>
               <span class="cohort-tag num">{ord.order_month}</span>
             </td>
-            <td>{ord.province_code || ord.province || "-"}</td>
+            <td>
+              {ord.province_code && ord.province_code !== '--'
+                ? ord.province_code
+                : ord.province && ord.province !== 'Unknown'
+                  ? ord.province
+                  : '-'}
+            </td>
             <td class="num">
               {ord.transit_days !== null && ord.transit_days !== undefined ? `${ord.transit_days}d` : "-"}
             </td>
@@ -184,17 +194,17 @@
       <button
         type="button"
         class="btn"
-        disabled={currentPage <= 1}
-        onclick={() => (currentPage -= 1)}
+        disabled={safePage <= 1}
+        onclick={() => (currentPage = safePage - 1)}
       >
         Previous
       </button>
-      <span class="page-indicator num">{currentPage} / {totalPages}</span>
+      <span class="page-indicator num">{safePage} / {totalPages}</span>
       <button
         type="button"
         class="btn"
-        disabled={currentPage >= totalPages}
-        onclick={() => (currentPage += 1)}
+        disabled={safePage >= totalPages}
+        onclick={() => (currentPage = safePage + 1)}
       >
         Next
       </button>

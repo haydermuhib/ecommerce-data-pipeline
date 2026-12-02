@@ -113,7 +113,7 @@
     return {
       animationDuration: 300,
       textStyle: { fontFamily: 'Urbanist, sans-serif' },
-      grid: { top: 32, right: 20, bottom: 28, left: 16, containLabel: true },
+      grid: { top: 44, right: 24, bottom: 40, left: 16, containLabel: true },
       tooltip: {
         trigger: 'axis',
         confine: true,
@@ -143,6 +143,8 @@
         {
           type: 'value',
           name: 'Lifetime Spend',
+          nameLocation: 'middle',
+          nameGap: 24,
           position: 'bottom',
           nameTextStyle: { color: c.faint, fontSize: 11 },
           splitNumber: 4,
@@ -156,6 +158,8 @@
         {
           type: 'value',
           name: 'Customers',
+          nameLocation: 'middle',
+          nameGap: 24,
           position: 'top',
           minInterval: 1,
           nameTextStyle: { color: c.faint, fontSize: 11 },
@@ -212,7 +216,7 @@
     if (q) {
       result = result.filter(
         (c) =>
-          String(Number(c.customer_id)).toLowerCase().includes(q) ||
+          String(c.customer_id ?? '').toLowerCase().includes(q) ||
           String(c.customer_email || '').toLowerCase().includes(q) ||
           String(c.rfm_segment || '').toLowerCase().includes(q)
       );
@@ -329,7 +333,7 @@
               <td>
                 <div class="cust-info">
                   <span class="cust-email">{c.customer_email || 'Guest'}</span>
-                  <span class="cust-sub num">ID: {Number(c.customer_id)}</span>
+                  <span class="cust-sub num">ID: {c.customer_id ?? '-'}</span>
                 </div>
               </td>
               <td>
