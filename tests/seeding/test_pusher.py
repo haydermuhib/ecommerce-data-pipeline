@@ -212,3 +212,18 @@ def test_push_orders_dispatcher_live(mock_push_live):
     assert result["success"] == 5
     assert result["total"] == 5
     assert mock_push_live.call_count == 1
+
+
+@patch("src.seeding.pusher.time.sleep")
+@patch("src.seeding.pusher.requests.delete")
+def test_delete_orders_live(mock_delete, mock_sleep):
+    from src.seeding.pusher import delete_orders_live
+
+    mock_resp_ok = MagicMock(status_code=200, headers={"X-Shopify-Shop-Api-Call-Limit": "1/40"})
+    mock_resp_fail = MagicMock(status_code=404, text="Not Found", headers={"X-Shopify-Shop-Api-Call-Limit": "2/40"})
+    mock_delete.side_effect = [mock_resp_ok, mock_resp_fail]
+
+    deleted = delete_orders_live([101, 102], shop_name="my-store", access_token="token")
+    assert deleted == 1
+    assert mock_delete.call_count == 2
+    assert "orders/101.json" in mock_delete.call_args_list[0].args[0]

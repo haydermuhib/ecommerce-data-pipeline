@@ -328,7 +328,7 @@
         {:else if activeTab === 'fulfillment'}
           <FulfillmentView {fulfillmentSla} {regionalSales} {isDark} />
         {:else if activeTab === 'orders' && (session.role === 'analyst' || session.role === 'admin')}
-          <OrdersView orders={allOrders} />
+          <OrdersView orders={allOrders} {isDark} />
         {:else if activeTab === 'customers' && (session.role === 'analyst' || session.role === 'admin')}
           <CustomersView customers={allCustomers} {isDark} />
         {:else if activeTab === 'retention'}

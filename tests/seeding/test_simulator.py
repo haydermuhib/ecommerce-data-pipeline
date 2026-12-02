@@ -6,7 +6,12 @@ import pytest
 # Ensure project root is in sys.path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from src.seeding.simulator import generate_customer_profiles, simulate_order_stream, simulate_daily_orders
+from src.seeding.simulator import (
+    RETAIL_TZ,
+    generate_customer_profiles,
+    simulate_daily_orders,
+    simulate_order_stream,
+)
 
 
 @pytest.fixture
@@ -104,7 +109,8 @@ def test_simulate_daily_orders_generates_bounded_orders(sample_variants):
         assert "line_items" in payload
         assert "customer" in payload
         assert "transactions" in payload
-        assert payload["tags"] == "daily_increment"
+        assert payload["tags"].startswith("daily_increment, transit_days_")
+        assert len(payload["shipping_address"]["province_code"]) == 2
 
 
 def test_simulate_daily_orders_poisson_fallback(sample_variants):
@@ -114,3 +120,43 @@ def test_simulate_daily_orders_poisson_fallback(sample_variants):
 
 def test_simulate_daily_orders_empty_variants():
     assert simulate_daily_orders([]) == []
+
+
+def test_simulator_weights_snow_states_winter_and_retail_hours(sample_variants):
+    fixed_now = datetime.datetime(2026, 12, 2, 18, 0, 0, tzinfo=datetime.timezone.utc)
+    orders = simulate_order_stream(
+        variants=sample_variants,
+        num_customers=150,
+        target_orders=300,
+        days_history=365,
+        seed=42,
+        reference_now=fixed_now,
+    )
+    assert len(orders) >= 200
+
+    snow_codes = {"CO", "UT", "CA", "WA", "NY", "OR", "VT", "MT", "WY", "ID", "MI", "MN", "NH", "ME", "NV", "AK"}
+    snow_count = sum(
+        1 for o in orders if o["order"]["shipping_address"].get("province_code") in snow_codes
+    )
+    assert snow_count / len(orders) > 0.55
+
+    winter_months = {11, 12, 1, 2, 3}
+    summer_months = {5, 6, 7, 8}
+    winter_orders = 0
+    summer_orders = 0
+    afternoon_evening = 0
+    overnight = 0
+
+    for o in orders:
+        dt = datetime.datetime.fromisoformat(o["order"]["created_at"]).astimezone(RETAIL_TZ)
+        if dt.month in winter_months:
+            winter_orders += 1
+        elif dt.month in summer_months:
+            summer_orders += 1
+        if 12 <= dt.hour <= 23:
+            afternoon_evening += 1
+        elif 0 <= dt.hour <= 5:
+            overnight += 1
+
+    assert (winter_orders / 5) > (summer_orders / 4)
+    assert afternoon_evening > overnight * 3

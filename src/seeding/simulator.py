@@ -1,7 +1,10 @@
 import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 from faker import Faker
 import numpy as np
+
+RETAIL_TZ = ZoneInfo("America/New_York")
 
 EMAIL_DOMAINS = [
     "gmail.com",
@@ -11,6 +14,156 @@ EMAIL_DOMAINS = [
     "proton.me",
     "hotmail.com",
 ]
+
+# Weighted US state distribution for a US snowboard store:
+# Mountain and snow-belt states account for ~72% of demand; other states represent destination buyers.
+US_STATE_WEIGHTS: list[tuple[str, str, float]] = [
+    ("Colorado", "CO", 12.0),
+    ("Utah", "UT", 9.0),
+    ("California", "CA", 8.5),
+    ("Washington", "WA", 7.5),
+    ("New York", "NY", 6.5),
+    ("Oregon", "OR", 4.5),
+    ("Vermont", "VT", 4.0),
+    ("Montana", "MT", 3.5),
+    ("Wyoming", "WY", 3.0),
+    ("Idaho", "ID", 3.0),
+    ("Michigan", "MI", 3.0),
+    ("Minnesota", "MN", 2.8),
+    ("New Hampshire", "NH", 2.5),
+    ("Maine", "ME", 2.0),
+    ("Nevada", "NV", 2.0),
+    ("Alaska", "AK", 1.5),
+    ("Massachusetts", "MA", 2.2),
+    ("Pennsylvania", "PA", 2.2),
+    ("Wisconsin", "WI", 2.0),
+    ("New Jersey", "NJ", 1.8),
+    ("Illinois", "IL", 1.8),
+    ("Texas", "TX", 1.6),
+    ("Virginia", "VA", 1.2),
+    ("Connecticut", "CT", 1.1),
+    ("North Carolina", "NC", 1.0),
+    ("Arizona", "AZ", 1.0),
+    ("Florida", "FL", 0.9),
+    ("Ohio", "OH", 0.9),
+    ("Georgia", "GA", 0.7),
+    ("Maryland", "MD", 0.7),
+    ("Indiana", "IN", 0.6),
+    ("Missouri", "MO", 0.6),
+    ("Tennessee", "TN", 0.6),
+    ("New Mexico", "NM", 0.8),
+    ("Iowa", "IA", 0.4),
+    ("Kansas", "KS", 0.3),
+    ("Kentucky", "KY", 0.3),
+    ("Nebraska", "NE", 0.3),
+    ("North Dakota", "ND", 0.4),
+    ("South Dakota", "SD", 0.4),
+    ("Rhode Island", "RI", 0.4),
+    ("Delaware", "DE", 0.3),
+    ("West Virginia", "WV", 0.4),
+    ("South Carolina", "SC", 0.3),
+    ("Alabama", "AL", 0.2),
+    ("Arkansas", "AR", 0.2),
+    ("Louisiana", "LA", 0.2),
+    ("Mississippi", "MS", 0.2),
+    ("Oklahoma", "OK", 0.2),
+    ("Hawaii", "HI", 0.1),
+]
+
+MONTH_SEASONALITY_WEIGHTS: dict[int, float] = {
+    1: 2.0,
+    2: 1.7,
+    3: 1.3,
+    4: 0.7,
+    5: 0.35,
+    6: 0.25,
+    7: 0.25,
+    8: 0.40,
+    9: 0.65,
+    10: 1.05,
+    11: 1.65,
+    12: 2.25,
+}
+
+# Mon=0 .. Sun=6: stronger late-week and weekend conversion
+DAY_OF_WEEK_WEIGHTS = np.array([0.85, 0.85, 0.95, 1.05, 1.25, 1.45, 1.35], dtype=float)
+
+# 24-hour US Eastern retail weights: quiet overnight, steady afternoon, peak evening (18:00-21:59)
+HOUR_OF_DAY_WEIGHTS = np.array(
+    [
+        0.20, 0.15, 0.12, 0.10, 0.12, 0.18,  # 00-05 (Night)
+        0.30, 0.45, 0.65, 0.85, 0.95, 1.05,  # 06-11 (Morning)
+        1.15, 1.20, 1.25, 1.30, 1.35, 1.45,  # 12-17 (Afternoon)
+        1.65, 1.85, 1.95, 1.75, 1.25, 0.70,  # 18-23 (Evening)
+    ],
+    dtype=float,
+)
+HOUR_PROBS = HOUR_OF_DAY_WEIGHTS / HOUR_OF_DAY_WEIGHTS.sum()
+
+_STATE_NAMES = [s[0] for s in US_STATE_WEIGHTS]
+_STATE_CODES = [s[1] for s in US_STATE_WEIGHTS]
+_STATE_PROBS = np.array([s[2] for s in US_STATE_WEIGHTS], dtype=float)
+_STATE_PROBS = _STATE_PROBS / _STATE_PROBS.sum()
+
+
+def _sample_weighted_state(rng: np.random.Generator) -> tuple[str, str]:
+    idx = int(rng.choice(len(US_STATE_WEIGHTS), p=_STATE_PROBS))
+    return _STATE_NAMES[idx], _STATE_CODES[idx]
+
+
+def _sample_transit_days(rng: np.random.Generator) -> int:
+    return int(np.clip(rng.gamma(shape=3.0, scale=1.2), 2, 12))
+
+
+def _sample_order_timestamp_for_day(
+    rng: np.random.Generator,
+    local_day: datetime.date,
+    min_dt: datetime.datetime | None = None,
+    max_dt: datetime.datetime | None = None,
+) -> datetime.datetime:
+    hour = int(rng.choice(24, p=HOUR_PROBS))
+    minute = int(rng.integers(0, 60))
+    second = int(rng.integers(0, 60))
+    dt = datetime.datetime(
+        local_day.year,
+        local_day.month,
+        local_day.day,
+        hour,
+        minute,
+        second,
+        tzinfo=RETAIL_TZ,
+    )
+    if min_dt is not None and dt < min_dt:
+        dt = min_dt
+    if max_dt is not None and dt > max_dt:
+        dt = max_dt
+    return dt
+
+
+def _sample_seasonal_datetime(
+    rng: np.random.Generator,
+    start_dt: datetime.datetime,
+    end_dt: datetime.datetime,
+) -> datetime.datetime:
+    start_local = start_dt.astimezone(RETAIL_TZ)
+    end_local = end_dt.astimezone(RETAIL_TZ)
+    total_days = max(1, (end_local.date() - start_local.date()).days + 1)
+    day_candidates = [start_local.date() + datetime.timedelta(days=offset) for offset in range(total_days)]
+    weights = np.array(
+        [
+            MONTH_SEASONALITY_WEIGHTS[d.month] * DAY_OF_WEEK_WEIGHTS[d.weekday()]
+            for d in day_candidates
+        ],
+        dtype=float,
+    )
+    probs = weights / weights.sum()
+    chosen_idx = int(rng.choice(len(day_candidates), p=probs))
+    return _sample_order_timestamp_for_day(
+        rng,
+        day_candidates[chosen_idx],
+        min_dt=start_local,
+        max_dt=end_local,
+    )
 
 
 def generate_customer_profiles(num_customers: int = 100, seed: int = 42) -> list[dict[str, Any]]:
@@ -40,7 +193,7 @@ def generate_customer_profiles(num_customers: int = 100, seed: int = 42) -> list
 
         street = fake.street_address()
         city = fake.city()
-        state = fake.state()
+        state, state_code = _sample_weighted_state(rng)
         postcode = fake.postcode()
 
         customers.append({
@@ -55,6 +208,7 @@ def generate_customer_profiles(num_customers: int = 100, seed: int = 42) -> list
                 "address1": street,
                 "city": city,
                 "province": state,
+                "province_code": state_code,
                 "country": "United States",
                 "zip": postcode,
             },
@@ -66,7 +220,7 @@ def simulate_order_stream(
     variants: list[dict[str, Any]],
     num_customers: int = 100,
     target_orders: int = 400,
-    days_history: int = 180,
+    days_history: int = 365,
     seed: int = 42,
     reference_now: datetime.datetime | None = None,
 ) -> list[dict[str, Any]]:
@@ -94,7 +248,10 @@ def simulate_order_stream(
     product_probs = zipf_weights / zipf_weights.sum()
 
     now = reference_now if reference_now is not None else datetime.datetime.now(datetime.timezone.utc)
-    start_date = now - datetime.timedelta(days=days_history)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=datetime.timezone.utc)
+    now_local = now.astimezone(RETAIL_TZ)
+    start_local = now_local - datetime.timedelta(days=days_history)
 
     orders = []
 
@@ -108,12 +265,11 @@ def simulate_order_stream(
         else:
             order_count = 1
 
-        # Initial purchase date
-        initial_day_offset = float(rng.uniform(0, days_history * 0.7))
-        current_order_date = start_date + datetime.timedelta(days=initial_day_offset)
+        # Initial purchase date weighted by snowboard winter seasonality & day of week
+        current_order_date = _sample_seasonal_datetime(rng, start_local, now_local)
 
         for _ in range(order_count):
-            if current_order_date > now:
+            if current_order_date > now_local:
                 break
 
             # Basket size: zero-truncated poisson (min 1, max 4)
@@ -143,8 +299,8 @@ def simulate_order_stream(
                 financial_status = "paid"
 
             # Shipping and fulfillment latency
-            transit_days = int(np.clip(rng.gamma(shape=3.0, scale=1.2), 2, 12))
-            is_fulfilled = (now - current_order_date).days > transit_days
+            transit_days = _sample_transit_days(rng)
+            is_fulfilled = (now_local - current_order_date).days > transit_days
 
             order_payload = {
                 "order": {
@@ -177,8 +333,13 @@ def simulate_order_stream(
             # Next repurchase interval: exponential distribution
             # VIP customers demonstrate higher purchase velocity (scale=14.0d vs 28.0d)
             gap_scale = 14.0 if segment == "vip" else 28.0
-            repurchase_gap_days = float(rng.exponential(scale=gap_scale))
-            current_order_date += datetime.timedelta(days=repurchase_gap_days)
+            repurchase_gap_days = max(1, int(round(float(rng.exponential(scale=gap_scale)))))
+            next_day = (current_order_date + datetime.timedelta(days=repurchase_gap_days)).date()
+            current_order_date = _sample_order_timestamp_for_day(
+                rng,
+                next_day,
+                max_dt=now_local,
+            )
 
     # Sort orders chronologically
     orders.sort(key=lambda o: o["order"]["created_at"])
@@ -203,6 +364,10 @@ def simulate_daily_orders(
 
     rng = np.random.default_rng(seed)
     now = reference_now if reference_now is not None else datetime.datetime.now(datetime.timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=datetime.timezone.utc)
+    now_local = now.astimezone(RETAIL_TZ)
+    window_start_local = now_local - datetime.timedelta(hours=24)
 
     if num_orders is None:
         num_orders = int(np.clip(rng.poisson(lam=4), 1, 8))
@@ -219,9 +384,13 @@ def simulate_daily_orders(
 
     orders = []
     for _ in range(num_orders):
-        # Time distributed over past 24 hours
-        hour_offset = float(rng.uniform(0.1, 23.9))
-        order_time = now - datetime.timedelta(hours=hour_offset)
+        # Time distributed over past 24 hours weighted toward US afternoon/evening shopping hours
+        order_time = _sample_order_timestamp_for_day(
+            rng,
+            now_local.date(),
+            min_dt=window_start_local,
+            max_dt=now_local,
+        )
 
         # Demographics
         fn = fake.first_name()
@@ -233,7 +402,7 @@ def simulate_daily_orders(
 
         street = fake.street_address()
         city = fake.city()
-        state = fake.state()
+        state, state_code = _sample_weighted_state(rng)
         postcode = fake.postcode()
         address = {
             "first_name": fn,
@@ -241,6 +410,7 @@ def simulate_daily_orders(
             "address1": street,
             "city": city,
             "province": state,
+            "province_code": state_code,
             "country": "United States",
             "zip": postcode,
         }
@@ -270,6 +440,8 @@ def simulate_daily_orders(
         else:
             financial_status = "paid"
 
+        transit_days = _sample_transit_days(rng)
+
         orders.append({
             "order": {
                 "email": email,
@@ -285,7 +457,7 @@ def simulate_daily_orders(
                 "billing_address": address,
                 "shipping_address": address,
                 "line_items": line_items,
-                "tags": "daily_increment",
+                "tags": f"daily_increment, transit_days_{transit_days}",
                 "test": True,
                 "transactions": [
                     {

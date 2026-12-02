@@ -14,7 +14,7 @@ from dotenv import load_dotenv
 
 from src.seeding.catalog import fetch_catalog
 from src.seeding.simulator import simulate_order_stream, simulate_daily_orders
-from src.seeding.pusher import push_orders_dry_run, push_orders_live
+from src.seeding.pusher import delete_orders_live, push_orders_dry_run, push_orders_live
 from src.ingestion.fetch_shopify import fetch_shopify_orders
 from src.transform.models import build_analytical_marts
 from src.export.r2_sync import upload_marts_to_r2
@@ -35,8 +35,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     seed_parser = subparsers.add_parser("seed", help="Generate and push synthetic orders")
     seed_parser.add_argument("--orders", type=int, default=100, help="Number of orders to generate")
+    seed_parser.add_argument("--days", type=int, default=None, help="History window in days for stream simulation")
     seed_parser.add_argument("--daily", action="store_true", help="Generate a single-day order batch (3-8 orders)")
     seed_parser.add_argument("--resume", action="store_true", help="Resume from data/raw/simulated_orders.json skipping existing orders in Shopify")
+    seed_parser.add_argument("--replace", action="store_true", help="Delete existing Shopify store orders before pushing fresh simulated orders")
     seed_parser.add_argument("--dry-run", action="store_true", help="Save locally without sending to API")
     seed_parser.add_argument("--live", action="store_true", help="Push directly to live Shopify store")
 
@@ -82,12 +84,21 @@ def main(argv: Sequence[str] | None = None) -> int:
                 orders = simulate_daily_orders(catalog, num_orders=args.orders if args.orders != 100 else None, seed=42)
             else:
                 print(f"Found {len(catalog)} variants. Simulating order stream...")
-                orders = simulate_order_stream(catalog, target_orders=args.orders, seed=42)
+                sim_kwargs: dict[str, Any] = {"target_orders": args.orders, "seed": 42}
+                if args.days is not None:
+                    sim_kwargs["days_history"] = args.days
+                orders = simulate_order_stream(catalog, **sim_kwargs)
 
         if args.dry_run or not args.live:
             count = push_orders_dry_run(orders)
             print(f"Dry-run complete: {count} orders saved to data/raw/simulated_orders.json")
         else:
+            if getattr(args, "replace", False):
+                existing = fetch_shopify_orders(shop, token, version)
+                existing_ids = [o["id"] for o in existing if o.get("id") is not None]
+                print(f"Deleting {len(existing_ids)} existing orders from Shopify store...")
+                deleted = delete_orders_live(existing_ids, shop, token, version)
+                print(f"Deleted {deleted} existing orders.")
             print(f"Pushing {len(orders)} orders to live Shopify store...")
             count = push_orders_live(orders, shop, token, version)
             print(f"Live seed complete: {count} orders created in Shopify.")
