@@ -80,7 +80,7 @@
         textStyle: { color: c.faint, fontSize: 11 },
         inRange: {
           color: isDark
-            ? ['#142030', '#0369a1', '#38bdf8']
+            ? ['#18181b', '#0369a1', '#38bdf8']
             : ['#f0f9ff', '#38bdf8', '#0369a1'],
         },
       },
