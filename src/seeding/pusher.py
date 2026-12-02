@@ -85,7 +85,7 @@ def _resolve_shopify_context(
     return clean_shop, resolved_version, headers
 
 
-def _execute_with_rate_limit(request_fn: Any, max_retries: int = 3) -> requests.Response | None:
+def _execute_with_rate_limit(request_fn: Any, max_retries: int = 5) -> requests.Response | None:
     """Run a Shopify REST call with HTTP 429 backoff and leaky-bucket throttling."""
     attempt = 0
     response = None
@@ -98,7 +98,13 @@ def _execute_with_rate_limit(request_fn: Any, max_retries: int = 3) -> requests.
             except ValueError:
                 retry_after = 2.0
 
-            backoff_sleep = retry_after * (2 ** attempt)
+            body_text = str(getattr(response, "text", "") or "").lower()
+            if "minute" in body_text:
+                # Shopify dev stores cap POST /orders.json at 5 orders/minute.
+                backoff_sleep = max(15.0, retry_after) * (attempt + 1)
+            else:
+                backoff_sleep = retry_after * (2 ** attempt)
+
             logger.warning(
                 "Rate limit exceeded (HTTP 429). Retrying after %.2f seconds (attempt %d/%d).",
                 backoff_sleep,
