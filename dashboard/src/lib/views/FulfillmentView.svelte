@@ -498,11 +498,9 @@
     <MetricCard
       label="SLA Breaches"
       value={slaStats.totalTrackedOrders > 0 ? slaStats.breachOrders.toLocaleString() : '-'}
-      subtext={slaStats.breachOrders > 0
-        ? `${formatCurrency(slaStats.breachRevenue)} revenue delayed (> ${slaThresholdDays ?? '-'}d)`
-        : slaThresholdDays !== null
-          ? `> ${slaThresholdDays}d delivery`
-          : 'Exceeds SLA target'}
+      subtext={slaThresholdDays !== null
+        ? `> ${slaThresholdDays}d delivery`
+        : 'Exceeds SLA target'}
       badgeText={slaStats.totalTrackedOrders > 0
         ? slaStats.breachOrders > 0
           ? `${slaStats.breachRate.toFixed(1)}% breach`
