@@ -15,7 +15,24 @@
     return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
   }
 
+  function statusBadge(status) {
+    if (status === 'paid') return 'up';
+    if (status === 'partially_refunded') return 'warn';
+    return 'down';
+  }
+
   let canViewTransactions = $derived(role === 'analyst' || role === 'admin');
+  let hasGrowth = $derived(
+    metrics.revenueGrowthPct !== null && metrics.revenueGrowthPct !== undefined
+  );
+  let growthBadgeText = $derived(
+    hasGrowth
+      ? `${metrics.revenueGrowthPct > 0 ? '+' : ''}${metrics.revenueGrowthPct}% vs prior ${metrics.trailingWindowDays}d`
+      : 'No prior window'
+  );
+  let growthBadgeType = $derived(
+    !hasGrowth ? 'neutral' : metrics.revenueGrowthPct >= 0 ? 'up' : 'down'
+  );
 </script>
 
 <div class="view-content">
@@ -25,8 +42,8 @@
       label="Gross Revenue"
       value={formatCurrency(metrics.grossRevenue)}
       subtext="Settled order volume"
-      badgeText="+14.2% vs prior 30d"
-      badgeType="up"
+      badgeText={growthBadgeText}
+      badgeType={growthBadgeType}
     />
     <MetricCard
       label="Total Orders"
@@ -47,7 +64,7 @@
       value="{metrics.repeatCustomerRate || 0}%"
       subtext={canViewTransactions ? `${metrics.repeatCustomers || 0} multi-order buyers` : 'Month-1 repeat buyer rate'}
       badgeText="Retention"
-      badgeType={Number(metrics.repeatCustomerRate) > 15 ? 'up' : 'neutral'}
+      badgeType="neutral"
     />
   </div>
 
@@ -59,6 +76,7 @@
     <div class="chart-col-side">
       <HealthDonut
         paidCount={metrics.paidOrders || 0}
+        partiallyRefundedCount={metrics.partiallyRefundedOrders || 0}
         refundedCount={metrics.refundedOrders || 0}
         totalCount={metrics.totalOrders || 0}
         grossRevenue={metrics.grossRevenue || 0}
@@ -101,7 +119,7 @@
                 </td>
                 <td>{formatDate(ord.order_timestamp)}</td>
                 <td>
-                  <span class="badge badge--{ord.financial_status === 'paid' ? 'up' : 'down'}">
+                  <span class="badge badge--{statusBadge(ord.financial_status)}">
                     {ord.financial_status}
                   </span>
                 </td>

@@ -13,6 +13,9 @@ async function buildMockEnv({ loginLimitOk = true, dataLimitOk = true } = {}) {
   const objects = new Map([
     ['marts/shared/mart_commercial_overview.parquet', new TextEncoder().encode('SHARED_OVERVIEW_BYTES')],
     ['marts/shared/mart_cohort_retention.parquet', new TextEncoder().encode('SHARED_COHORT_BYTES')],
+    ['marts/shared/mart_product_performance.parquet', new TextEncoder().encode('SHARED_PRODUCT_BYTES')],
+    ['marts/shared/mart_fulfillment_sla.parquet', new TextEncoder().encode('SHARED_FULFILLMENT_BYTES')],
+    ['marts/shared/mart_regional_sales.parquet', new TextEncoder().encode('SHARED_REGIONAL_BYTES')],
     ['marts/analyst/fct_orders.parquet', new TextEncoder().encode('ANALYST_MASKED_ORDERS')],
     ['marts/analyst/dim_customers.parquet', new TextEncoder().encode('ANALYST_MASKED_CUSTOMERS')],
     ['marts/admin/fct_orders.parquet', new TextEncoder().encode('ADMIN_UNMASKED_ORDERS')],
@@ -204,15 +207,25 @@ test('viewer can fetch shared marts but receives 403 on fct_orders and dim_custo
   const { token, role } = await loginRes.json();
   assert.equal(role, 'viewer');
 
-  const okRes = await worker.fetch(
-    new Request('https://gateway.example/marts/mart_commercial_overview.parquet', {
-      headers: { Authorization: `Bearer ${token}`, Origin: 'https://haydermuhib.github.io' },
-    }),
-    env
-  );
-  assert.equal(okRes.status, 200);
-  assert.equal(await okRes.text(), 'SHARED_OVERVIEW_BYTES');
-  assert.equal(okRes.headers.get('Access-Control-Allow-Origin'), 'https://haydermuhib.github.io');
+  const expectedSharedMarts = [
+    ['mart_commercial_overview.parquet', 'SHARED_OVERVIEW_BYTES'],
+    ['mart_cohort_retention.parquet', 'SHARED_COHORT_BYTES'],
+    ['mart_product_performance.parquet', 'SHARED_PRODUCT_BYTES'],
+    ['mart_fulfillment_sla.parquet', 'SHARED_FULFILLMENT_BYTES'],
+    ['mart_regional_sales.parquet', 'SHARED_REGIONAL_BYTES'],
+  ];
+
+  for (const [filename, expectedBody] of expectedSharedMarts) {
+    const okRes = await worker.fetch(
+      new Request(`https://gateway.example/marts/${filename}`, {
+        headers: { Authorization: `Bearer ${token}`, Origin: 'https://haydermuhib.github.io' },
+      }),
+      env
+    );
+    assert.equal(okRes.status, 200);
+    assert.equal(await okRes.text(), expectedBody);
+    assert.equal(okRes.headers.get('Access-Control-Allow-Origin'), 'https://haydermuhib.github.io');
+  }
 
   const forbiddenOrders = await worker.fetch(
     new Request('https://gateway.example/marts/fct_orders.parquet', {

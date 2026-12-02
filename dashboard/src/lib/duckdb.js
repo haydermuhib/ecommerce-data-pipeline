@@ -10,7 +10,13 @@ const MANUAL_BUNDLES = {
   eh: { mainModule: duckdb_wasm_eh, mainWorker: eh_worker },
 };
 
-const SHARED_MARTS = ['mart_cohort_retention.parquet', 'mart_commercial_overview.parquet'];
+const SHARED_MARTS = [
+  'mart_cohort_retention.parquet',
+  'mart_commercial_overview.parquet',
+  'mart_product_performance.parquet',
+  'mart_fulfillment_sla.parquet',
+  'mart_regional_sales.parquet',
+];
 const ANALYST_MARTS = ['fct_orders.parquet', 'dim_customers.parquet', ...SHARED_MARTS];
 
 const ROLE_MARTS = {

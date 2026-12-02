@@ -4,6 +4,7 @@
 
   let {
     paidCount = 0,
+    partiallyRefundedCount = 0,
     refundedCount = 0,
     totalCount = 0,
     grossRevenue = 0,
@@ -11,7 +12,11 @@
     isDark = true,
   } = $props();
 
-  let paidPct = $derived(totalCount ? Math.round((paidCount / totalCount) * 100) : 0);
+  let safePaid = $derived(Number(paidCount || 0));
+  let safePartial = $derived(Number(partiallyRefundedCount || 0));
+  let safeRefunded = $derived(Number(refundedCount || 0));
+  let safeTotal = $derived(Number(totalCount || 0));
+  let paidPct = $derived(safeTotal ? Math.round((safePaid / safeTotal) * 100) : 0);
 
   let donutOption = $derived.by(() => {
     void isDark;
@@ -36,8 +41,9 @@
           itemStyle: { borderRadius: 4 },
           label: { show: false },
           data: [
-            { value: paidCount, name: 'Paid orders', itemStyle: { color: c.up } },
-            { value: refundedCount, name: 'Refunded orders', itemStyle: { color: c.down } },
+            { value: safePaid, name: 'Paid orders', itemStyle: { color: c.up } },
+            { value: safePartial, name: 'Partially refunded', itemStyle: { color: c.warn } },
+            { value: safeRefunded, name: 'Refunded orders', itemStyle: { color: c.down } },
           ],
         },
       ],
@@ -65,7 +71,15 @@
         <span class="legend-dot dot--paid"></span>
         <div class="legend-txt">
           <div class="legend-name">Paid orders</div>
-          <div class="legend-val num">{paidCount}</div>
+          <div class="legend-val num">{safePaid}</div>
+        </div>
+      </div>
+
+      <div class="legend-item">
+        <span class="legend-dot dot--warn"></span>
+        <div class="legend-txt">
+          <div class="legend-name">Partially refunded</div>
+          <div class="legend-val num">{safePartial}</div>
         </div>
       </div>
 
@@ -73,7 +87,7 @@
         <span class="legend-dot dot--refund"></span>
         <div class="legend-txt">
           <div class="legend-name">Refunded orders</div>
-          <div class="legend-val num">{refundedCount}</div>
+          <div class="legend-val num">{safeRefunded}</div>
         </div>
       </div>
 
@@ -81,11 +95,11 @@
 
       <div class="summary-row">
         <span class="summary-label">Total settled</span>
-        <span class="summary-val num">${Number(grossRevenue).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+        <span class="summary-val num">${Number(grossRevenue || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
       </div>
       <div class="summary-row">
         <span class="summary-label">Avg ticket</span>
-        <span class="summary-val num">${Number(aov).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+        <span class="summary-val num">${Number(aov || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
       </div>
     </div>
   </div>
@@ -178,6 +192,10 @@
 
   .dot--paid {
     background: var(--up);
+  }
+
+  .dot--warn {
+    background: var(--warn);
   }
 
   .dot--refund {

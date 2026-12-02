@@ -26,6 +26,12 @@
     });
   }
 
+  function statusBadge(status) {
+    if (status === "paid") return "up";
+    if (status === "partially_refunded") return "warn";
+    return "down";
+  }
+
   let filteredOrders = $derived(() => {
     let result = orders;
     if (statusFilter !== "all") {
@@ -45,8 +51,9 @@
   });
 
   let totalPages = $derived(Math.ceil(filteredOrders().length / pageSize) || 1);
+  let safePage = $derived(Math.min(currentPage, totalPages));
   let paginatedOrders = $derived(() => {
-    const start = (currentPage - 1) * pageSize;
+    const start = (safePage - 1) * pageSize;
     return filteredOrders().slice(start, start + pageSize);
   });
 </script>
@@ -66,6 +73,9 @@
           type="text"
           placeholder="Search order ID or email..."
           bind:value={searchQuery}
+          oninput={() => {
+            currentPage = 1;
+          }}
           class="search-input"
         />
       </div>
@@ -96,6 +106,17 @@
         <button
           type="button"
           class="pill-btn"
+          class:is-active={statusFilter === "partially_refunded"}
+          onclick={() => {
+            statusFilter = "partially_refunded";
+            currentPage = 1;
+          }}
+        >
+          Partial
+        </button>
+        <button
+          type="button"
+          class="pill-btn"
           class:is-active={statusFilter === "refunded"}
           onclick={() => {
             statusFilter = "refunded";
@@ -116,6 +137,8 @@
           <th>Customer email</th>
           <th>Order date</th>
           <th>Cohort month</th>
+          <th>State</th>
+          <th>Transit</th>
           <th>Status</th>
           <th style="text-align: right;">Total amount</th>
           <th style="text-align: right;">Net revenue</th>
@@ -135,7 +158,17 @@
               <span class="cohort-tag num">{ord.order_month}</span>
             </td>
             <td>
-              <span class="badge badge--{ord.financial_status === 'paid' ? 'up' : 'down'}">
+              {ord.province_code && ord.province_code !== '--'
+                ? ord.province_code
+                : ord.province && ord.province !== 'Unknown'
+                  ? ord.province
+                  : '-'}
+            </td>
+            <td class="num">
+              {ord.transit_days !== null && ord.transit_days !== undefined ? `${ord.transit_days}d` : "-"}
+            </td>
+            <td>
+              <span class="badge badge--{statusBadge(ord.financial_status)}">
                 {ord.financial_status}
               </span>
             </td>
@@ -145,7 +178,7 @@
         {/each}
         {#if paginatedOrders().length === 0}
           <tr>
-            <td colspan="7" class="empty-state">No matching orders found.</td>
+            <td colspan="9" class="empty-state">No matching orders found.</td>
           </tr>
         {/if}
       </tbody>
@@ -161,17 +194,17 @@
       <button
         type="button"
         class="btn"
-        disabled={currentPage <= 1}
-        onclick={() => (currentPage -= 1)}
+        disabled={safePage <= 1}
+        onclick={() => (currentPage = safePage - 1)}
       >
         Previous
       </button>
-      <span class="page-indicator num">{currentPage} / {totalPages}</span>
+      <span class="page-indicator num">{safePage} / {totalPages}</span>
       <button
         type="button"
         class="btn"
-        disabled={currentPage >= totalPages}
-        onclick={() => (currentPage += 1)}
+        disabled={safePage >= totalPages}
+        onclick={() => (currentPage = safePage + 1)}
       >
         Next
       </button>

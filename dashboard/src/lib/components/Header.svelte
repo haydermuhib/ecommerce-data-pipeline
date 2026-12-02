@@ -15,6 +15,8 @@
 
   const allTabs = [
     { id: 'dashboard', label: 'Dashboard', roles: ['viewer', 'analyst', 'admin'] },
+    { id: 'merchandising', label: 'Merchandising', roles: ['viewer', 'analyst', 'admin'] },
+    { id: 'fulfillment', label: 'Fulfillment', roles: ['viewer', 'analyst', 'admin'] },
     { id: 'orders', label: 'Orders', roles: ['analyst', 'admin'] },
     { id: 'customers', label: 'Customers', roles: ['analyst', 'admin'] },
     { id: 'retention', label: 'Cohort Matrix', roles: ['viewer', 'analyst', 'admin'] },
