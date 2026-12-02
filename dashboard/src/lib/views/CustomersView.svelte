@@ -113,7 +113,7 @@
     return {
       animationDuration: 300,
       textStyle: { fontFamily: 'Urbanist, sans-serif' },
-      grid: { top: 44, right: 24, bottom: 40, left: 16, containLabel: true },
+      grid: { top: 48, right: 24, bottom: 44, left: 16, containLabel: true },
       tooltip: {
         trigger: 'axis',
         confine: true,
@@ -184,7 +184,9 @@
           name: 'Lifetime Spend',
           type: 'bar',
           xAxisIndex: 0,
-          barMaxWidth: 14,
+          barWidth: 10,
+          barGap: '28%',
+          barCategoryGap: '34%',
           data: rows.map((r) => Number(r.spend.toFixed(2))),
           itemStyle: {
             color: c.primary,
@@ -195,7 +197,9 @@
           name: 'Customers',
           type: 'bar',
           xAxisIndex: 1,
-          barMaxWidth: 14,
+          barWidth: 10,
+          barGap: '28%',
+          barCategoryGap: '34%',
           data: rows.map((r) => r.count),
           itemStyle: {
             color: c.up,
@@ -257,7 +261,7 @@
     {#if customers.length === 0}
       <div class="empty-state">No customer segmentation data available yet.</div>
     {:else}
-      <EChart option={rfmOption} height="240px" {isDark} />
+      <EChart option={rfmOption} height="320px" {isDark} />
     {/if}
   </div>
 

@@ -72,6 +72,7 @@
       visualMap: {
         min: 0,
         max: 100,
+        dimension: 2,
         calculable: false,
         orient: 'horizontal',
         left: 'center',
