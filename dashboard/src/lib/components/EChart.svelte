@@ -22,13 +22,16 @@
     SVGRenderer,
   ]);
 
-  let { option = {}, height = '240px', isDark = true } = $props();
+  let { option = {}, height = '240px', isDark = true, onChartClick = null } = $props();
 
   let container = $state(null);
   let chart = null;
 
   onMount(() => {
     chart = echarts.init(container, null, { renderer: 'svg' });
+    chart.on('click', (params) => {
+      onChartClick?.(params);
+    });
     const observer = new ResizeObserver(() => {
       chart?.resize();
     });

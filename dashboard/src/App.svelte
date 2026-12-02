@@ -332,7 +332,7 @@
         {:else if activeTab === 'customers' && (session.role === 'analyst' || session.role === 'admin')}
           <CustomersView customers={allCustomers} {isDark} />
         {:else if activeTab === 'retention'}
-          <CohortView {cohortData} {isDark} />
+          <CohortView {cohortData} orders={allOrders} role={session.role} {isDark} />
         {/if}
       </main>
     {/if}

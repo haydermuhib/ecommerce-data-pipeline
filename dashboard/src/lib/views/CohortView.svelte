@@ -2,10 +2,27 @@
   import EChart from '../components/EChart.svelte';
   import { readChartColors } from '../chartTheme.js';
 
-  let { cohortData = [], isDark = true } = $props();
+  let { cohortData = [], orders = [], role = 'viewer', isDark = true } = $props();
 
   let metricMode = $state('rate');
   let windowFilter = $state('all');
+  let selectedCohort = $state('');
+  let selectedMonthNum = $state('all');
+  let drillSearch = $state('');
+  let drillPage = $state(1);
+  const drillPageSize = 8;
+
+  let canDrillDown = $derived((role === 'analyst' || role === 'admin') && orders.length > 0);
+
+  function formatCurrency(val) {
+    return (
+      '$' +
+      Number(val || 0).toLocaleString(undefined, {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })
+    );
+  }
 
   function toMonthIndex(ym) {
     const parts = String(ym || '').split('-');
@@ -144,6 +161,122 @@
       ],
     };
   });
+
+  function handleChartClick(params) {
+    if (!canDrillDown) return;
+    const val = params?.value;
+    if (!Array.isArray(val)) return;
+    const [m, y] = val;
+    const cohort = cohortSummary.cohorts[y];
+    if (!cohort) return;
+    selectedCohort = cohort;
+    selectedMonthNum = String(m);
+    drillSearch = '';
+    drillPage = 1;
+  }
+
+  let cohortDrilldown = $derived.by(() => {
+    if (!canDrillDown || !selectedCohort) {
+      return {
+        allCustomers: [],
+        filteredCustomers: [],
+        availableMonths: [],
+        multiMonthCount: 0,
+      };
+    }
+
+    const firstMonthByCustomer = new Map();
+    for (const ord of orders) {
+      if (ord.customer_id == null || !ord.order_month) continue;
+      const cid = String(ord.customer_id);
+      const ym = String(ord.order_month);
+      const prev = firstMonthByCustomer.get(cid);
+      if (!prev || ym < prev) {
+        firstMonthByCustomer.set(cid, ym);
+      }
+    }
+
+    const selectedBaseIdx = toMonthIndex(selectedCohort);
+    const byCustomer = new Map();
+    const monthNumSet = new Set();
+
+    for (const ord of orders) {
+      if (ord.customer_id == null || ord.financial_status !== 'paid') continue;
+      const cid = String(ord.customer_id);
+      if (firstMonthByCustomer.get(cid) !== selectedCohort) continue;
+
+      const ordIdx = toMonthIndex(ord.order_month);
+      if (selectedBaseIdx === null || ordIdx === null) continue;
+      const monthNum = ordIdx - selectedBaseIdx;
+      if (monthNum < 0) continue;
+
+      monthNumSet.add(monthNum);
+      let entry = byCustomer.get(cid);
+      if (!entry) {
+        entry = {
+          customer_id: cid,
+          customer_email: ord.customer_email || 'Guest',
+          monthSet: new Set(),
+          paidOrders: 0,
+          totalSpend: 0,
+        };
+        byCustomer.set(cid, entry);
+      }
+      entry.monthSet.add(monthNum);
+      entry.paidOrders += 1;
+      entry.totalSpend += Number(ord.total_amount) || 0;
+    }
+
+    const allCustomers = Array.from(byCustomer.values())
+      .map((entry) => ({
+        customer_id: entry.customer_id,
+        customer_email: entry.customer_email,
+        activeMonths: Array.from(entry.monthSet).sort((a, b) => a - b),
+        paidOrders: entry.paidOrders,
+        totalSpend: entry.totalSpend,
+      }))
+      .sort(
+        (a, b) =>
+          b.activeMonths.length - a.activeMonths.length ||
+          b.paidOrders - a.paidOrders ||
+          b.totalSpend - a.totalSpend ||
+          a.customer_id.localeCompare(b.customer_id)
+      );
+
+    const multiMonthCount = allCustomers.filter((c) => c.activeMonths.length > 1).length;
+    const availableMonths = Array.from(monthNumSet).sort((a, b) => a - b);
+
+    let filtered = allCustomers;
+    if (selectedMonthNum !== 'all') {
+      const targetM = Number(selectedMonthNum);
+      filtered = filtered.filter((c) => c.activeMonths.includes(targetM));
+    }
+
+    const q = drillSearch.trim().toLowerCase();
+    if (q) {
+      filtered = filtered.filter(
+        (c) =>
+          c.customer_id.toLowerCase().includes(q) ||
+          c.customer_email.toLowerCase().includes(q)
+      );
+    }
+
+    return {
+      allCustomers,
+      filteredCustomers: filtered,
+      availableMonths,
+      multiMonthCount,
+    };
+  });
+
+  let drillTotalPages = $derived(
+    Math.ceil(cohortDrilldown.filteredCustomers.length / drillPageSize) || 1
+  );
+  let safeDrillPage = $derived(Math.min(drillPage, drillTotalPages));
+  let paginatedDrillCustomers = $derived.by(() => {
+    const start = (safeDrillPage - 1) * drillPageSize;
+    return cohortDrilldown.filteredCustomers.slice(start, start + drillPageSize);
+  });
 </script>
 
 <div class="glass-panel cohort-view">
@@ -175,7 +308,135 @@
   {#if cohortSummary.cohorts.length === 0}
     <div class="empty-state">No cohort retention data available yet.</div>
   {:else}
-    <EChart option={heatmapOption} height="340px" {isDark} />
+    <EChart option={heatmapOption} height="340px" {isDark} onChartClick={handleChartClick} />
+  {/if}
+
+  {#if canDrillDown && selectedCohort}
+    <div class="drilldown-panel">
+      <div class="drilldown-head">
+        <div>
+          <h3 class="note-title">
+            Cohort {selectedCohort} Buyers
+            <span class="badge badge--neutral num" style="margin-left: 6px;">
+              {cohortDrilldown.multiMonthCount} repeat across months
+            </span>
+          </h3>
+          <p class="view-sub">
+            Click any heatmap cell to inspect whether repeat buyers overlap across M0, M1, M2...
+          </p>
+        </div>
+
+        <div class="toolbar-controls">
+          <input
+            type="text"
+            class="drill-search"
+            placeholder="Filter customer ID or email..."
+            bind:value={drillSearch}
+            oninput={() => {
+              drillPage = 1;
+            }}
+          />
+
+          <label class="filter-field" for="drill-month">
+            <span class="filter-label">Offset</span>
+            <select
+              id="drill-month"
+              class="filter-select"
+              bind:value={selectedMonthNum}
+              onchange={() => {
+                drillPage = 1;
+              }}
+            >
+              <option value="all">All Active Months</option>
+              {#each cohortDrilldown.availableMonths as m}
+                <option value={String(m)}>Active in M{m}</option>
+              {/each}
+            </select>
+          </label>
+
+          <button
+            type="button"
+            class="btn"
+            onclick={() => {
+              selectedCohort = '';
+              selectedMonthNum = 'all';
+            }}
+          >
+            Close
+          </button>
+        </div>
+      </div>
+
+      <div class="table-container drilldown-table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Customer</th>
+              <th>Active Months</th>
+              <th style="text-align: right;">Paid Orders</th>
+              <th style="text-align: right;">Cohort Spend</th>
+            </tr>
+          </thead>
+          <tbody>
+            {#each paginatedDrillCustomers as cust}
+              <tr>
+                <td>
+                  <div class="drill-cust">
+                    <span class="cust-email">{cust.customer_email}</span>
+                    <span class="drill-id num">ID: {cust.customer_id}</span>
+                  </div>
+                </td>
+                <td>
+                  <div class="month-chips">
+                    {#each cust.activeMonths as m}
+                      <span
+                        class="badge num {cust.activeMonths.length > 1 ? 'badge--up' : 'badge--neutral'}"
+                      >
+                        M{m}
+                      </span>
+                    {/each}
+                  </div>
+                </td>
+                <td style="text-align: right;" class="num">{cust.paidOrders}</td>
+                <td style="text-align: right; font-weight: 600;" class="num">
+                  {formatCurrency(cust.totalSpend)}
+                </td>
+              </tr>
+            {/each}
+            {#if paginatedDrillCustomers.length === 0}
+              <tr>
+                <td colspan="4" class="empty-state">No paid buyers match this filter.</td>
+              </tr>
+            {/if}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="drilldown-footer">
+        <span class="view-sub num">
+          Showing {paginatedDrillCustomers.length} of {cohortDrilldown.filteredCustomers.length} buyers
+        </span>
+        <div class="toolbar-controls">
+          <button
+            type="button"
+            class="btn"
+            disabled={safeDrillPage <= 1}
+            onclick={() => (drillPage = safeDrillPage - 1)}
+          >
+            Previous
+          </button>
+          <span class="view-sub num">{safeDrillPage} / {drillTotalPages}</span>
+          <button
+            type="button"
+            class="btn"
+            disabled={safeDrillPage >= drillTotalPages}
+            onclick={() => (drillPage = safeDrillPage + 1)}
+          >
+            Next
+          </button>
+        </div>
+      </div>
+    </div>
   {/if}
 
   <div class="cohort-notes">
@@ -240,5 +501,75 @@
     text-align: center;
     padding: 24px;
     color: var(--faint);
+  }
+
+  .drilldown-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 16px 20px;
+    border-radius: var(--r-sm);
+    background: var(--bg);
+    border: 1px solid var(--line);
+  }
+
+  .drilldown-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .drill-search {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    color: var(--text);
+    padding: 5px 10px;
+    border-radius: var(--r-xs);
+    font-family: var(--font);
+    font-size: 12.5px;
+    outline: none;
+    width: 210px;
+  }
+
+  .drill-search:focus {
+    border-color: var(--primary);
+  }
+
+  .drilldown-table-wrap {
+    max-height: 300px;
+    overflow-y: auto;
+    border: 1px solid var(--line);
+  }
+
+  .drill-cust {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .cust-email {
+    font-weight: 500;
+  }
+
+  .drill-id {
+    font-size: 11.5px;
+    color: var(--faint);
+  }
+
+  .month-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .drilldown-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding-top: 8px;
   }
 </style>

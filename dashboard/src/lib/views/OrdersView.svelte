@@ -111,6 +111,7 @@
       result = result.filter(
         (o) =>
           String(o.order_id).includes(q) ||
+          String(o.customer_id ?? "").toLowerCase().includes(q) ||
           String(o.customer_email || "")
             .toLowerCase()
             .includes(q),
@@ -452,7 +453,7 @@
       <div class="search-input-wrap">
         <input
           type="text"
-          placeholder="Search order ID or email..."
+          placeholder="Search order, customer ID, or email..."
           bind:value={searchQuery}
           oninput={() => {
             currentPage = 1;
@@ -532,7 +533,10 @@
               <span class="order-id num">#{ord.order_id}</span>
             </td>
             <td>
-              <span class="cust-email">{ord.customer_email || "Guest"}</span>
+              <div class="cust-cell">
+                <span class="cust-email">{ord.customer_email || "Guest"}</span>
+                <span class="order-id num">ID: {ord.customer_id ?? "-"}</span>
+              </div>
             </td>
             <td>{formatDate(ord.order_timestamp)}</td>
             <td>
@@ -720,6 +724,12 @@
 
   .cust-email {
     font-weight: 500;
+  }
+
+  .cust-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
   }
 
   .cohort-tag {
