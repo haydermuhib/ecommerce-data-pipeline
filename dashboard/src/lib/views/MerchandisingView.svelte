@@ -206,16 +206,22 @@
       label="Active SKUs"
       value={products.length.toLocaleString()}
       subtext="Catalog items with settled sales"
+      badgeText="Catalog"
+      badgeType="neutral"
     />
     <MetricCard
       label="Units Sold"
       value={totalUnits.toLocaleString()}
       subtext="Total quantity across settled orders"
+      badgeText={products.length > 0 ? `${Math.round(totalUnits / products.length)} avg/SKU` : ''}
+      badgeType="neutral"
     />
     <MetricCard
       label="Top SKU Share"
       value={products.length > 0 ? `${Number(topProduct?.revenue_share_pct || 0).toFixed(1)}%` : '-'}
       subtext={topProduct?.product_title || '-'}
+      badgeText={topProduct ? '#1 SKU' : ''}
+      badgeType="up"
     />
     <MetricCard
       label="Core Pareto SKUs"

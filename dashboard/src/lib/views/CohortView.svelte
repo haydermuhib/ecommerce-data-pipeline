@@ -4,30 +4,62 @@
 
   let { cohortData = [], isDark = true } = $props();
 
+  function toMonthIndex(ym) {
+    const parts = String(ym || '').split('-');
+    const year = Number(parts[0]);
+    const month = Number(parts[1]);
+    if (!Number.isFinite(year) || !Number.isFinite(month)) return null;
+    return year * 12 + (month - 1);
+  }
+
   let cohortSummary = $derived.by(() => {
     if (!cohortData || cohortData.length === 0) {
       return { cohorts: [], months: [], points: [], sizeByCohort: {} };
     }
     const cohortSet = new Set();
     const sizeByCohort = {};
+    const cellByKey = new Map();
     let maxM = 0;
+    let maxCalendarIdx = -Infinity;
 
     for (const row of cohortData) {
       cohortSet.add(row.cohort_month);
       sizeByCohort[row.cohort_month] = Number(row.cohort_size) || 0;
       const m = Number(row.month_number) || 0;
       if (m > maxM) maxM = m;
+
+      const baseIdx = toMonthIndex(row.cohort_month);
+      if (baseIdx !== null) {
+        maxCalendarIdx = Math.max(maxCalendarIdx, baseIdx + m);
+      }
+
+      const pct = Number(((Number(row.retention_rate) || 0) * 100).toFixed(1));
+      cellByKey.set(`${row.cohort_month}::${m}`, [
+        pct,
+        Number(row.active_customers) || 0,
+      ]);
     }
 
     const cohorts = Array.from(cohortSet).sort((a, b) => b.localeCompare(a));
     const months = Array.from({ length: maxM + 1 }, (_, i) => `M${i}`);
-    const cohortIdx = new Map(cohorts.map((c, idx) => [c, idx]));
+    const points = [];
 
-    const points = cohortData.map((row) => {
-      const m = Number(row.month_number) || 0;
-      const y = cohortIdx.get(row.cohort_month);
-      const pct = Number(((Number(row.retention_rate) || 0) * 100).toFixed(1));
-      return [m, y, pct, Number(row.active_customers) || 0, sizeByCohort[row.cohort_month]];
+    cohorts.forEach((cohortMonth, y) => {
+      const size = sizeByCohort[cohortMonth] || 0;
+      const baseIdx = toMonthIndex(cohortMonth);
+      const maxElapsedM =
+        baseIdx !== null && Number.isFinite(maxCalendarIdx)
+          ? Math.min(maxM, Math.max(0, maxCalendarIdx - baseIdx))
+          : maxM;
+
+      for (let m = 0; m <= maxElapsedM; m += 1) {
+        const match = cellByKey.get(`${cohortMonth}::${m}`);
+        if (match) {
+          points.push([m, y, match[0], match[1], size]);
+        } else {
+          points.push([m, y, 0, 0, size]);
+        }
+      }
     });
 
     return { cohorts, months, points, sizeByCohort };
