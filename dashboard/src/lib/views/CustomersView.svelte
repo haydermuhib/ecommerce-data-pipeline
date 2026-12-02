@@ -1,5 +1,17 @@
 <script>
-  let { customers = [] } = $props();
+  import EChart from '../components/EChart.svelte';
+  import { readChartColors } from '../chartTheme.js';
+
+  let { customers = [], isDark = true } = $props();
+
+  const RFM_SEGMENTS = ['Champions', 'Loyalists', 'Potential', 'At-Risk', 'Churned'];
+  const SEGMENT_BADGES = {
+    Champions: 'up',
+    Loyalists: 'up',
+    Potential: 'neutral',
+    'At-Risk': 'warn',
+    Churned: 'down',
+  };
 
   let searchQuery = $state('');
   let segmentFilter = $state('all');
@@ -7,177 +19,383 @@
   const pageSize = 12;
 
   function formatCurrency(val) {
-    return '$' + Number(val || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return (
+      '$' +
+      Number(val || 0).toLocaleString(undefined, {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })
+    );
   }
 
-  function formatDate(isoStr) {
-    if (!isoStr) return '-';
-    const d = new Date(isoStr);
-    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  function formatAxisCurrency(val) {
+    const n = Number(val || 0);
+    if (n >= 1000) {
+      return `$${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k`;
+    }
+    return `$${Math.round(n)}`;
   }
 
-  function getTier(cust) {
-    if (cust.lifetime_spend >= 1500 || cust.lifetime_orders >= 3) return { name: 'VIP', class: 'up' };
-    if (cust.lifetime_orders >= 2) return { name: 'Repeat', class: 'neutral' };
-    return { name: 'One-Time', class: 'neutral' };
+  function formatDate(val) {
+    if (val === null || val === undefined || val === '') return '-';
+    const parsed =
+      typeof val === 'bigint' || typeof val === 'number' || /^\d+$/.test(String(val))
+        ? new Date(Number(val))
+        : new Date(val);
+    if (Number.isNaN(parsed.getTime())) return '-';
+    return parsed.toLocaleDateString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    });
   }
 
-  let filteredCustomers = $derived(() => {
-    let result = customers;
-    if (segmentFilter === 'vip') {
-      result = result.filter((c) => c.lifetime_spend >= 1500 || c.lifetime_orders >= 3);
-    } else if (segmentFilter === 'repeat') {
-      result = result.filter((c) => c.lifetime_orders >= 2 && c.lifetime_spend < 1500);
-    } else if (segmentFilter === 'one_time') {
-      result = result.filter((c) => c.lifetime_orders === 1);
+  function formatRecency(val) {
+    if (val === null || val === undefined || val === '') return '-';
+    const n = Number(val);
+    return Number.isFinite(n) ? `${n}d` : '-';
+  }
+
+  function formatRfmScore(cust) {
+    if (
+      cust?.r_score === null ||
+      cust?.r_score === undefined ||
+      cust?.f_score === null ||
+      cust?.f_score === undefined ||
+      cust?.m_score === null ||
+      cust?.m_score === undefined
+    ) {
+      return '-';
+    }
+    return `${Number(cust.r_score)}-${Number(cust.f_score)}-${Number(cust.m_score)}`;
+  }
+
+  function segmentBadge(segment) {
+    return SEGMENT_BADGES[segment] ?? 'neutral';
+  }
+
+  function escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  let segmentStats = $derived.by(() => {
+    const map = Object.fromEntries(
+      RFM_SEGMENTS.map((seg) => [seg, { segment: seg, count: 0, spend: 0 }])
+    );
+
+    for (const c of customers) {
+      const seg = c?.rfm_segment;
+      if (!map[seg]) continue;
+      map[seg].count += 1;
+      map[seg].spend += Number(c.lifetime_spend) || 0;
     }
 
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
+    return RFM_SEGMENTS.map((seg) => map[seg]);
+  });
+
+  let segmentCounts = $derived.by(() => {
+    const counts = {};
+    for (const row of segmentStats) {
+      counts[row.segment] = row.count;
+    }
+    return counts;
+  });
+
+  let rfmOption = $derived.by(() => {
+    void isDark;
+    const c = readChartColors();
+    const rows = segmentStats;
+
+    return {
+      animationDuration: 300,
+      textStyle: { fontFamily: 'Urbanist, sans-serif' },
+      grid: { top: 32, right: 20, bottom: 28, left: 16, containLabel: true },
+      tooltip: {
+        trigger: 'axis',
+        confine: true,
+        backgroundColor: c.surface,
+        borderColor: c.line,
+        borderWidth: 1,
+        textStyle: { color: c.text, fontSize: 12 },
+        axisPointer: {
+          type: 'shadow',
+          shadowStyle: {
+            color: isDark ? 'rgba(148, 163, 184, 0.08)' : 'rgba(15, 23, 42, 0.05)',
+          },
+        },
+        formatter: (params) => {
+          const item = params?.[0];
+          if (!item) return '';
+          const row = rows[item.dataIndex];
+          if (!row) return '';
+          return [
+            `<div style="font-weight:600;margin-bottom:4px;">${escapeHtml(row.segment)}</div>`,
+            `<div>Customers: ${row.count.toLocaleString()}</div>`,
+            `<div>Lifetime Spend: ${formatCurrency(row.spend)}</div>`,
+          ].join('');
+        },
+      },
+      xAxis: [
+        {
+          type: 'value',
+          name: 'Lifetime Spend',
+          position: 'bottom',
+          nameTextStyle: { color: c.faint, fontSize: 11 },
+          splitNumber: 4,
+          axisLabel: {
+            color: c.faint,
+            fontSize: 11,
+            formatter: (val) => formatAxisCurrency(val),
+          },
+          splitLine: { lineStyle: { color: c.line, type: 'dashed' } },
+        },
+        {
+          type: 'value',
+          name: 'Customers',
+          position: 'top',
+          minInterval: 1,
+          nameTextStyle: { color: c.faint, fontSize: 11 },
+          splitNumber: 4,
+          axisLabel: {
+            color: c.faint,
+            fontSize: 11,
+          },
+          splitLine: { show: false },
+        },
+      ],
+      yAxis: {
+        type: 'category',
+        inverse: true,
+        data: rows.map((r) => r.segment),
+        axisLine: { lineStyle: { color: c.line } },
+        axisTick: { show: false },
+        axisLabel: { color: c.faint, fontSize: 11.5 },
+      },
+      series: [
+        {
+          name: 'Lifetime Spend',
+          type: 'bar',
+          xAxisIndex: 0,
+          barMaxWidth: 14,
+          data: rows.map((r) => Number(r.spend.toFixed(2))),
+          itemStyle: {
+            color: c.primary,
+            borderRadius: [0, 4, 4, 0],
+          },
+        },
+        {
+          name: 'Customers',
+          type: 'bar',
+          xAxisIndex: 1,
+          barMaxWidth: 14,
+          data: rows.map((r) => r.count),
+          itemStyle: {
+            color: c.up,
+            borderRadius: [0, 4, 4, 0],
+          },
+        },
+      ],
+    };
+  });
+
+  let filteredCustomers = $derived.by(() => {
+    let result = customers;
+    if (segmentFilter !== 'all') {
+      result = result.filter((c) => c.rfm_segment === segmentFilter);
+    }
+
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
       result = result.filter(
         (c) =>
-          String(c.customer_id).includes(q) ||
-          String(c.customer_email || '').toLowerCase().includes(q)
+          String(Number(c.customer_id)).toLowerCase().includes(q) ||
+          String(c.customer_email || '').toLowerCase().includes(q) ||
+          String(c.rfm_segment || '').toLowerCase().includes(q)
       );
     }
     return result;
   });
 
-  let totalPages = $derived(Math.ceil(filteredCustomers().length / pageSize) || 1);
-  let paginatedCustomers = $derived(() => {
-    const start = (currentPage - 1) * pageSize;
-    return filteredCustomers().slice(start, start + pageSize);
+  let totalPages = $derived(Math.ceil(filteredCustomers.length / pageSize) || 1);
+  let safePage = $derived(Math.min(currentPage, totalPages));
+  let paginatedCustomers = $derived.by(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredCustomers.slice(start, start + pageSize);
   });
 </script>
 
-<div class="glass-panel customers-view">
-  <div class="customers-head">
-    <div>
-      <h2 class="view-title">Customer Dimension</h2>
-      <p class="view-sub">Customer lifetime value and loyalty attributes (`dim_customers.parquet`)</p>
-    </div>
-
-    <div class="filters-row">
-      <div class="search-input-wrap">
-        <input
-          type="text"
-          placeholder="Search customer email or ID..."
-          bind:value={searchQuery}
-          class="search-input"
-        />
+<div class="view-content">
+  <div class="glass-panel chart-panel">
+    <div class="customers-head">
+      <div>
+        <h2 class="view-title">RFM Segment Distribution</h2>
+        <p class="view-sub">
+          Customer count and lifetime spend by DuckDB RFM tier (<code>dim_customers.parquet</code>)
+        </p>
       </div>
 
-      <div class="status-pills">
-        <button
-          type="button"
-          class="pill-btn"
-          class:is-active={segmentFilter === 'all'}
-          onclick={() => { segmentFilter = 'all'; currentPage = 1; }}
-        >
-          All ({customers.length})
-        </button>
-        <button
-          type="button"
-          class="pill-btn"
-          class:is-active={segmentFilter === 'vip'}
-          onclick={() => { segmentFilter = 'vip'; currentPage = 1; }}
-        >
-          VIP
-        </button>
-        <button
-          type="button"
-          class="pill-btn"
-          class:is-active={segmentFilter === 'repeat'}
-          onclick={() => { segmentFilter = 'repeat'; currentPage = 1; }}
-        >
-          Repeat
-        </button>
-        <button
-          type="button"
-          class="pill-btn"
-          class:is-active={segmentFilter === 'one_time'}
-          onclick={() => { segmentFilter = 'one_time'; currentPage = 1; }}
-        >
-          One-Time
-        </button>
+      <div class="chart-legend">
+        <span class="legend-item">
+          <span class="legend-swatch swatch-spend"></span>
+          Lifetime Spend
+        </span>
+        <span class="legend-item">
+          <span class="legend-swatch swatch-count"></span>
+          Customers
+        </span>
       </div>
     </div>
+
+    {#if customers.length === 0}
+      <div class="empty-state">No customer segmentation data available yet.</div>
+    {:else}
+      <EChart option={rfmOption} height="240px" {isDark} />
+    {/if}
   </div>
 
-  <div class="table-container">
-    <table class="data-table">
-      <thead>
-        <tr>
-          <th>Customer email</th>
-          <th>Segment</th>
-          <th>Acquisition cohort</th>
-          <th>First purchase</th>
-          <th>Last purchase</th>
-          <th style="text-align: right;">Lifetime orders</th>
-          <th style="text-align: right;">Lifetime spend</th>
-        </tr>
-      </thead>
-      <tbody>
-        {#each paginatedCustomers() as c}
-          {@const tier = getTier(c)}
-          <tr>
-            <td>
-              <div class="cust-info">
-                <span class="cust-email">{c.customer_email || 'Guest'}</span>
-                <span class="cust-sub num">ID: {c.customer_id}</span>
-              </div>
-            </td>
-            <td>
-              <span class="badge badge--{tier.class}">
-                {tier.name}
-              </span>
-            </td>
-            <td>
-              <span class="cohort-tag num">{c.acquisition_cohort}</span>
-            </td>
-            <td>{formatDate(c.first_order_date ?? c.first_order_timestamp)}</td>
-            <td>{formatDate(c.last_order_date ?? c.last_order_timestamp)}</td>
-            <td style="text-align: right;" class="num font-semibold">{c.lifetime_orders}</td>
-            <td style="text-align: right;" class="num font-semibold">{formatCurrency(c.lifetime_spend)}</td>
-          </tr>
-        {/each}
-        {#if paginatedCustomers().length === 0}
-          <tr>
-            <td colspan="7" class="empty-state">No matching customer records found.</td>
-          </tr>
-        {/if}
-      </tbody>
-    </table>
-  </div>
+  <div class="glass-panel customers-view">
+    <div class="customers-head">
+      <div>
+        <h2 class="view-title">Customer Dimension</h2>
+        <p class="view-sub">
+          RFM scores, recency, and lifetime spend (<code>dim_customers.parquet</code>)
+        </p>
+      </div>
 
-  <!-- Pagination footer -->
-  <div class="pagination-footer">
-    <div class="page-count num">
-      Showing {paginatedCustomers().length} of {filteredCustomers().length} customers
+      <div class="filters-row">
+        <div class="search-input-wrap">
+          <input
+            type="text"
+            placeholder="Search customer email or ID..."
+            bind:value={searchQuery}
+            oninput={() => {
+              currentPage = 1;
+            }}
+            class="search-input"
+          />
+        </div>
+
+        <div class="status-pills">
+          <button
+            type="button"
+            class="pill-btn"
+            class:is-active={segmentFilter === 'all'}
+            onclick={() => {
+              segmentFilter = 'all';
+              currentPage = 1;
+            }}
+          >
+            All ({customers.length})
+          </button>
+          {#each RFM_SEGMENTS as seg}
+            <button
+              type="button"
+              class="pill-btn"
+              class:is-active={segmentFilter === seg}
+              onclick={() => {
+                segmentFilter = seg;
+                currentPage = 1;
+              }}
+            >
+              {seg} ({segmentCounts[seg] || 0})
+            </button>
+          {/each}
+        </div>
+      </div>
     </div>
-    <div class="page-controls">
-      <button
-        type="button"
-        class="btn"
-        disabled={currentPage <= 1}
-        onclick={() => (currentPage -= 1)}
-      >
-        Previous
-      </button>
-      <span class="page-indicator num">{currentPage} / {totalPages}</span>
-      <button
-        type="button"
-        class="btn"
-        disabled={currentPage >= totalPages}
-        onclick={() => (currentPage += 1)}
-      >
-        Next
-      </button>
+
+    <div class="table-container">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Customer email</th>
+            <th>RFM Segment</th>
+            <th>R/F/M</th>
+            <th class="th-num">Recency</th>
+            <th>Cohort</th>
+            <th>First purchase</th>
+            <th>Last purchase</th>
+            <th class="th-num">Orders</th>
+            <th class="th-num">Lifetime spend</th>
+          </tr>
+        </thead>
+        <tbody>
+          {#each paginatedCustomers as c}
+            <tr>
+              <td>
+                <div class="cust-info">
+                  <span class="cust-email">{c.customer_email || 'Guest'}</span>
+                  <span class="cust-sub num">ID: {Number(c.customer_id)}</span>
+                </div>
+              </td>
+              <td>
+                <span class="badge badge--{segmentBadge(c.rfm_segment)}">
+                  {c.rfm_segment || '-'}
+                </span>
+              </td>
+              <td>
+                <span class="cohort-tag num">{formatRfmScore(c)}</span>
+              </td>
+              <td class="num-cell num">{formatRecency(c.recency_days)}</td>
+              <td>
+                <span class="cohort-tag num">{c.acquisition_cohort || '-'}</span>
+              </td>
+              <td>{formatDate(c.first_order_date)}</td>
+              <td>{formatDate(c.last_order_date)}</td>
+              <td class="num-cell num font-semibold">
+                {(Number(c.lifetime_orders) || 0).toLocaleString()}
+              </td>
+              <td class="num-cell num font-semibold">{formatCurrency(c.lifetime_spend)}</td>
+            </tr>
+          {/each}
+          {#if paginatedCustomers.length === 0}
+            <tr>
+              <td colspan="9" class="empty-state">No matching customer records found.</td>
+            </tr>
+          {/if}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="pagination-footer">
+      <div class="page-count num">
+        Showing {paginatedCustomers.length} of {filteredCustomers.length} customers
+      </div>
+      <div class="page-controls">
+        <button
+          type="button"
+          class="btn"
+          disabled={safePage <= 1}
+          onclick={() => (currentPage = safePage - 1)}
+        >
+          Previous
+        </button>
+        <span class="page-indicator num">{safePage} / {totalPages}</span>
+        <button
+          type="button"
+          class="btn"
+          disabled={safePage >= totalPages}
+          onclick={() => (currentPage = safePage + 1)}
+        >
+          Next
+        </button>
+      </div>
     </div>
   </div>
 </div>
 
 <style>
+  .view-content {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  .chart-panel,
   .customers-view {
     display: flex;
     flex-direction: column;
@@ -201,6 +419,34 @@
   .view-sub {
     font-size: 12px;
     color: var(--faint);
+  }
+
+  .chart-legend {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .legend-swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+  }
+
+  .swatch-spend {
+    background: var(--primary);
+  }
+
+  .swatch-count {
+    background: var(--up);
   }
 
   .filters-row {
@@ -233,6 +479,7 @@
 
   .status-pills {
     display: inline-flex;
+    flex-wrap: wrap;
     background: var(--surface);
     border: 1px solid var(--line);
     border-radius: var(--r-xs);
@@ -284,6 +531,11 @@
     background: var(--surface-hover);
     color: var(--muted);
     border: 1px solid var(--line);
+  }
+
+  .th-num,
+  .num-cell {
+    text-align: right;
   }
 
   .font-semibold {

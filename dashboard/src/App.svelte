@@ -2,6 +2,8 @@
   import { onMount } from 'svelte';
   import Header from './lib/components/Header.svelte';
   import DashboardView from './lib/views/DashboardView.svelte';
+  import MerchandisingView from './lib/views/MerchandisingView.svelte';
+  import FulfillmentView from './lib/views/FulfillmentView.svelte';
   import OrdersView from './lib/views/OrdersView.svelte';
   import CustomersView from './lib/views/CustomersView.svelte';
   import CohortView from './lib/views/CohortView.svelte';
@@ -314,10 +316,14 @@
       <main class="main-content">
         {#if activeTab === 'dashboard'}
           <DashboardView {metrics} {commercialDaily} {recentOrders} role={session.role} {isDark} />
+        {:else if activeTab === 'merchandising'}
+          <MerchandisingView products={productPerformance} {isDark} />
+        {:else if activeTab === 'fulfillment'}
+          <FulfillmentView {fulfillmentSla} {regionalSales} {isDark} />
         {:else if activeTab === 'orders' && (session.role === 'analyst' || session.role === 'admin')}
           <OrdersView orders={allOrders} />
         {:else if activeTab === 'customers' && (session.role === 'analyst' || session.role === 'admin')}
-          <CustomersView customers={allCustomers} />
+          <CustomersView customers={allCustomers} {isDark} />
         {:else if activeTab === 'retention'}
           <CohortView {cohortData} {isDark} />
         {/if}
