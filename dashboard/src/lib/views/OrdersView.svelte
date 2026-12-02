@@ -26,6 +26,12 @@
     });
   }
 
+  function statusBadge(status) {
+    if (status === "paid") return "up";
+    if (status === "partially_refunded") return "warn";
+    return "down";
+  }
+
   let filteredOrders = $derived(() => {
     let result = orders;
     if (statusFilter !== "all") {
@@ -96,6 +102,17 @@
         <button
           type="button"
           class="pill-btn"
+          class:is-active={statusFilter === "partially_refunded"}
+          onclick={() => {
+            statusFilter = "partially_refunded";
+            currentPage = 1;
+          }}
+        >
+          Partial
+        </button>
+        <button
+          type="button"
+          class="pill-btn"
           class:is-active={statusFilter === "refunded"}
           onclick={() => {
             statusFilter = "refunded";
@@ -116,6 +133,8 @@
           <th>Customer email</th>
           <th>Order date</th>
           <th>Cohort month</th>
+          <th>State</th>
+          <th>Transit</th>
           <th>Status</th>
           <th style="text-align: right;">Total amount</th>
           <th style="text-align: right;">Net revenue</th>
@@ -134,8 +153,12 @@
             <td>
               <span class="cohort-tag num">{ord.order_month}</span>
             </td>
+            <td>{ord.province_code || ord.province || "-"}</td>
+            <td class="num">
+              {ord.transit_days !== null && ord.transit_days !== undefined ? `${ord.transit_days}d` : "-"}
+            </td>
             <td>
-              <span class="badge badge--{ord.financial_status === 'paid' ? 'up' : 'down'}">
+              <span class="badge badge--{statusBadge(ord.financial_status)}">
                 {ord.financial_status}
               </span>
             </td>
@@ -145,7 +168,7 @@
         {/each}
         {#if paginatedOrders().length === 0}
           <tr>
-            <td colspan="7" class="empty-state">No matching orders found.</td>
+            <td colspan="9" class="empty-state">No matching orders found.</td>
           </tr>
         {/if}
       </tbody>

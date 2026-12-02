@@ -13,11 +13,14 @@
     grossRevenue: 0,
     totalOrders: 0,
     paidOrders: 0,
+    partiallyRefundedOrders: 0,
     refundedOrders: 0,
     paidPct: 0,
     aov: 0,
     repeatCustomers: 0,
     repeatCustomerRate: 0,
+    revenueGrowthPct: null,
+    trailingWindowDays: 0,
   };
 
   let session = $state(null);
@@ -35,6 +38,9 @@
   let allOrders = $state([]);
   let allCustomers = $state([]);
   let cohortData = $state([]);
+  let productPerformance = $state([]);
+  let fulfillmentSla = $state([]);
+  let regionalSales = $state([]);
 
   async function handleLogout() {
     loadCounter += 1;
@@ -47,6 +53,9 @@
     allOrders = [];
     allCustomers = [];
     cohortData = [];
+    productPerformance = [];
+    fulfillmentSla = [];
+    regionalSales = [];
     loadError = '';
     loading = false;
     refreshing = false;
@@ -72,17 +81,35 @@
 
       const overviewSummary = await queryDuckDB(
         `
+        WITH bounds AS (
+          SELECT
+            MAX(order_date) AS max_date,
+            COALESCE(MAX(trailing_window_days), 0) AS w
+          FROM mart_commercial_overview
+        )
         SELECT
-          COALESCE(SUM(gross_revenue), 0) AS gross_revenue,
-          COALESCE(SUM(total_orders), 0) AS total_orders,
-          COALESCE(SUM(paid_orders), 0) AS paid_orders,
-          COALESCE(SUM(refunded_orders), 0) AS refunded_orders,
+          COALESCE(SUM(m.gross_revenue), 0) AS gross_revenue,
+          COALESCE(SUM(m.total_orders), 0) AS total_orders,
+          COALESCE(SUM(m.paid_orders), 0) AS paid_orders,
+          COALESCE(SUM(m.partially_refunded_orders), 0) AS partially_refunded_orders,
+          COALESCE(SUM(m.refunded_orders), 0) AS refunded_orders,
           CASE
-            WHEN COALESCE(SUM(paid_orders), 0) > 0
-              THEN SUM(gross_revenue) / SUM(paid_orders)
+            WHEN COALESCE(SUM(m.paid_orders), 0) > 0
+              THEN SUM(m.gross_revenue) / SUM(m.paid_orders)
             ELSE 0
-          END AS aov
-        FROM mart_commercial_overview;
+          END AS aov,
+          MAX(b.w) AS trailing_window_days,
+          COALESCE(SUM(CASE
+            WHEN m.order_date > b.max_date - CAST(b.w AS INTEGER)
+              THEN m.gross_revenue ELSE 0
+          END), 0) AS current_period_rev,
+          COALESCE(SUM(CASE
+            WHEN m.order_date <= b.max_date - CAST(b.w AS INTEGER)
+             AND m.order_date > b.max_date - CAST(2 * b.w AS INTEGER)
+              THEN m.gross_revenue ELSE 0
+          END), 0) AS prior_period_rev
+        FROM mart_commercial_overview m
+        CROSS JOIN bounds b;
         `,
         token,
         role
@@ -98,6 +125,27 @@
 
       const nextCohortData = await queryDuckDB(
         `SELECT * FROM mart_cohort_retention ORDER BY cohort_month, month_number;`,
+        token,
+        role
+      );
+      if (isStale()) return;
+
+      const nextProductPerformance = await queryDuckDB(
+        `SELECT * FROM mart_product_performance ORDER BY gross_revenue DESC, units_sold DESC, product_id ASC;`,
+        token,
+        role
+      );
+      if (isStale()) return;
+
+      const nextFulfillmentSla = await queryDuckDB(
+        `SELECT * FROM mart_fulfillment_sla ORDER BY transit_days ASC;`,
+        token,
+        role
+      );
+      if (isStale()) return;
+
+      const nextRegionalSales = await queryDuckDB(
+        `SELECT * FROM mart_regional_sales ORDER BY gross_revenue DESC, total_orders DESC, province ASC;`,
         token,
         role
       );
@@ -156,6 +204,9 @@
 
       commercialDaily = nextCommercialDaily;
       cohortData = nextCohortData;
+      productPerformance = nextProductPerformance;
+      fulfillmentSla = nextFulfillmentSla;
+      regionalSales = nextRegionalSales;
       allOrders = nextAllOrders;
       recentOrders = nextRecentOrders;
       allCustomers = nextAllCustomers;
@@ -164,14 +215,30 @@
         const o = overviewSummary[0];
         const totalOrd = Number(o.total_orders) || 0;
         const paidOrd = Number(o.paid_orders) || 0;
+        const currRev = Number(o.current_period_rev) || 0;
+        const priorRev = Number(o.prior_period_rev) || 0;
+        const windowDays = Number(o.trailing_window_days) || 0;
+        const revenueGrowthPct =
+          windowDays > 0 && priorRev > 0
+            ? Math.round(((currRev - priorRev) / priorRev) * 1000) / 10
+            : null;
 
         metrics = {
-          grossRevenue: Number(o.gross_revenue),
+          grossRevenue: Number(o.gross_revenue) || 0,
           totalOrders: totalOrd,
           paidOrders: paidOrd,
-          refundedOrders: Number(o.refunded_orders),
+          partiallyRefundedOrders: Number(o.partially_refunded_orders) || 0,
+          refundedOrders: Number(o.refunded_orders) || 0,
           paidPct: totalOrd > 0 ? Math.round((paidOrd / totalOrd) * 100) : 0,
-          aov: Number(o.aov),
+          aov: Number(o.aov) || 0,
+          repeatCustomers: repeatCust,
+          repeatCustomerRate: repeatRate,
+          revenueGrowthPct,
+          trailingWindowDays: windowDays,
+        };
+      } else {
+        metrics = {
+          ...DEFAULT_METRICS,
           repeatCustomers: repeatCust,
           repeatCustomerRate: repeatRate,
         };

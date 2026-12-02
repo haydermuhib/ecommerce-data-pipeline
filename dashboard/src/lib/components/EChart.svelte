@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import * as echarts from 'echarts/core';
-  import { LineChart, PieChart, HeatmapChart } from 'echarts/charts';
+  import { LineChart, BarChart, PieChart, HeatmapChart } from 'echarts/charts';
   import {
     GridComponent,
     TooltipComponent,
@@ -12,6 +12,7 @@
 
   echarts.use([
     LineChart,
+    BarChart,
     PieChart,
     HeatmapChart,
     GridComponent,

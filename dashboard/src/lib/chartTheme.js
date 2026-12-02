@@ -9,6 +9,8 @@ const DEFAULT_CHART_COLORS = {
   surfaceHover: '#1a2330',
   up: '#4ade80',
   down: '#f87171',
+  warn: '#fbbf24',
+  warnSoft: 'rgba(251, 191, 36, 0.16)',
   bg: '#0b0f14',
 };
 
@@ -32,6 +34,8 @@ export function readChartColors() {
     surfaceHover: get('--surface-hover', DEFAULT_CHART_COLORS.surfaceHover),
     up: get('--up', DEFAULT_CHART_COLORS.up),
     down: get('--down', DEFAULT_CHART_COLORS.down),
+    warn: get('--warn', DEFAULT_CHART_COLORS.warn),
+    warnSoft: get('--warn-soft', DEFAULT_CHART_COLORS.warnSoft),
     bg: get('--bg', DEFAULT_CHART_COLORS.bg),
   };
 }
