@@ -109,6 +109,7 @@
       visualMap: {
         min: 0,
         max: isRate ? 100 : maxActive,
+        dimension: isRate ? 2 : 3,
         calculable: false,
         orient: 'horizontal',
         left: 'center',
@@ -125,7 +126,6 @@
           name: 'Cohort Retention',
           type: 'heatmap',
           data: points,
-          valueDimension: isRate ? 2 : 3,
           label: {
             show: true,
             color: c.text,
