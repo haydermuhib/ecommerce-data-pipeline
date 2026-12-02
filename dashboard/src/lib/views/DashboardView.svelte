@@ -3,9 +3,16 @@
   import RevenueChart from '../components/RevenueChart.svelte';
   import HealthDonut from '../components/HealthDonut.svelte';
 
-  let { metrics = {}, commercialDaily = [], recentOrders = [], role = 'viewer', isDark = true } = $props();
+  let {
+    metrics = {},
+    commercialDaily = [],
+    recentOrders = [],
+    role = 'viewer',
+    isDark = true,
+    filters = $bindable({ selectedPeriod: 'all' }),
+  } = $props();
 
-  let selectedPeriod = $state('all');
+  let selectedPeriod = $derived(filters.selectedPeriod ?? 'all');
 
   function formatCurrency(val) {
     return '$' + Number(val || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -147,7 +154,7 @@
     <div class="toolbar-controls">
       <label class="filter-field" for="overview-period">
         <span class="filter-label">Period</span>
-        <select id="overview-period" class="filter-select" bind:value={selectedPeriod}>
+        <select id="overview-period" class="filter-select" bind:value={filters.selectedPeriod}>
           <option value="all">All Time</option>
           <option value="30d">Last 30 Days</option>
           <option value="60d">Last 60 Days</option>

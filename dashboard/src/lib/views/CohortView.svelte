@@ -2,15 +2,29 @@
   import EChart from '../components/EChart.svelte';
   import { readChartColors } from '../chartTheme.js';
 
-  let { cohortData = [], orders = [], role = 'viewer', isDark = true } = $props();
+  let {
+    cohortData = [],
+    orders = [],
+    role = 'viewer',
+    isDark = true,
+    filters = $bindable({
+      metricMode: 'rate',
+      windowFilter: 'all',
+      selectedCohort: '',
+      selectedMonthNum: 'all',
+      drillSearch: '',
+      drillPage: 1,
+    }),
+  } = $props();
 
-  let metricMode = $state('rate');
-  let windowFilter = $state('all');
-  let selectedCohort = $state('');
-  let selectedMonthNum = $state('all');
-  let drillSearch = $state('');
-  let drillPage = $state(1);
   const drillPageSize = 8;
+
+  let metricMode = $derived(filters.metricMode ?? 'rate');
+  let windowFilter = $derived(filters.windowFilter ?? 'all');
+  let selectedCohort = $derived(filters.selectedCohort ?? '');
+  let selectedMonthNum = $derived(filters.selectedMonthNum ?? 'all');
+  let drillSearch = $derived(filters.drillSearch ?? '');
+  let drillPage = $derived(filters.drillPage ?? 1);
 
   let canDrillDown = $derived((role === 'analyst' || role === 'admin') && orders.length > 0);
 
@@ -169,10 +183,10 @@
     const [m, y] = val;
     const cohort = cohortSummary.cohorts[y];
     if (!cohort) return;
-    selectedCohort = cohort;
-    selectedMonthNum = String(m);
-    drillSearch = '';
-    drillPage = 1;
+    filters.selectedCohort = cohort;
+    filters.selectedMonthNum = String(m);
+    filters.drillSearch = '';
+    filters.drillPage = 1;
   }
 
   let cohortDrilldown = $derived.by(() => {
@@ -289,7 +303,7 @@
     <div class="toolbar-controls">
       <label class="filter-field" for="cohort-metric">
         <span class="filter-label">Metric</span>
-        <select id="cohort-metric" class="filter-select" bind:value={metricMode}>
+        <select id="cohort-metric" class="filter-select" bind:value={filters.metricMode}>
           <option value="rate">Retention %</option>
           <option value="active">Active Buyers</option>
         </select>
@@ -297,7 +311,7 @@
 
       <label class="filter-field" for="cohort-window">
         <span class="filter-label">Window</span>
-        <select id="cohort-window" class="filter-select" bind:value={windowFilter}>
+        <select id="cohort-window" class="filter-select" bind:value={filters.windowFilter}>
           <option value="all">All Cohorts</option>
           <option value="6m">Last 6 Cohorts</option>
         </select>
@@ -331,9 +345,9 @@
             type="text"
             class="drill-search"
             placeholder="Filter customer ID or email..."
-            bind:value={drillSearch}
+            bind:value={filters.drillSearch}
             oninput={() => {
-              drillPage = 1;
+              filters.drillPage = 1;
             }}
           />
 
@@ -342,9 +356,9 @@
             <select
               id="drill-month"
               class="filter-select"
-              bind:value={selectedMonthNum}
+              bind:value={filters.selectedMonthNum}
               onchange={() => {
-                drillPage = 1;
+                filters.drillPage = 1;
               }}
             >
               <option value="all">All Active Months</option>
@@ -358,8 +372,8 @@
             type="button"
             class="btn"
             onclick={() => {
-              selectedCohort = '';
-              selectedMonthNum = 'all';
+              filters.selectedCohort = '';
+              filters.selectedMonthNum = 'all';
             }}
           >
             Close
@@ -421,7 +435,7 @@
             type="button"
             class="btn"
             disabled={safeDrillPage <= 1}
-            onclick={() => (drillPage = safeDrillPage - 1)}
+            onclick={() => (filters.drillPage = safeDrillPage - 1)}
           >
             Previous
           </button>
@@ -430,7 +444,7 @@
             type="button"
             class="btn"
             disabled={safeDrillPage >= drillTotalPages}
-            onclick={() => (drillPage = safeDrillPage + 1)}
+            onclick={() => (filters.drillPage = safeDrillPage + 1)}
           >
             Next
           </button>
@@ -538,7 +552,7 @@
   }
 
   .drilldown-table-wrap {
-    max-height: 300px;
+    max-height: 540px;
     overflow-y: auto;
     border: 1px solid var(--line);
   }

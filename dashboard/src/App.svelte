@@ -44,11 +44,25 @@
   let fulfillmentSla = $state([]);
   let regionalSales = $state([]);
 
+  function createDefaultFilters() {
+    return {
+      dashboard: { selectedPeriod: 'all' },
+      merchandising: { selectedMonth: 'all', sortBy: 'gross_revenue', searchQuery: '', currentPage: 1 },
+      fulfillment: { selectedMonth: 'all', sortBy: 'gross_revenue', searchQuery: '', currentPage: 1 },
+      orders: { selectedMonth: 'all', selectedRegion: 'all', statusFilter: 'all', searchQuery: '', currentPage: 1 },
+      customers: { selectedCohort: 'all', sortBy: 'lifetime_spend', segmentFilter: 'all', searchQuery: '', currentPage: 1 },
+      retention: { metricMode: 'rate', windowFilter: 'all', selectedCohort: '', selectedMonthNum: 'all', drillSearch: '', drillPage: 1 },
+    };
+  }
+
+  let viewFilters = $state(createDefaultFilters());
+
   async function handleLogout() {
     loadCounter += 1;
     clearSession();
     session = null;
     activeTab = 'dashboard';
+    viewFilters = createDefaultFilters();
     metrics = { ...DEFAULT_METRICS };
     commercialDaily = [];
     recentOrders = [];
@@ -322,17 +336,17 @@
     {:else}
       <main class="main-content">
         {#if activeTab === 'dashboard'}
-          <DashboardView {metrics} {commercialDaily} {recentOrders} role={session.role} {isDark} />
+          <DashboardView {metrics} {commercialDaily} {recentOrders} role={session.role} {isDark} bind:filters={viewFilters.dashboard} />
         {:else if activeTab === 'merchandising'}
-          <MerchandisingView products={productPerformance} {isDark} />
+          <MerchandisingView products={productPerformance} {isDark} bind:filters={viewFilters.merchandising} />
         {:else if activeTab === 'fulfillment'}
-          <FulfillmentView {fulfillmentSla} {regionalSales} {isDark} />
+          <FulfillmentView {fulfillmentSla} {regionalSales} {isDark} bind:filters={viewFilters.fulfillment} />
         {:else if activeTab === 'orders' && (session.role === 'analyst' || session.role === 'admin')}
-          <OrdersView orders={allOrders} {isDark} />
+          <OrdersView orders={allOrders} {isDark} bind:filters={viewFilters.orders} />
         {:else if activeTab === 'customers' && (session.role === 'analyst' || session.role === 'admin')}
-          <CustomersView customers={allCustomers} {isDark} />
+          <CustomersView customers={allCustomers} {isDark} bind:filters={viewFilters.customers} />
         {:else if activeTab === 'retention'}
-          <CohortView {cohortData} orders={allOrders} role={session.role} {isDark} />
+          <CohortView {cohortData} orders={allOrders} role={session.role} {isDark} bind:filters={viewFilters.retention} />
         {/if}
       </main>
     {/if}

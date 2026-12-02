@@ -3,12 +3,22 @@
   import EChart from '../components/EChart.svelte';
   import { readChartColors } from '../chartTheme.js';
 
-  let { fulfillmentSla = [], regionalSales = [], isDark = true } = $props();
+  let {
+    fulfillmentSla = [],
+    regionalSales = [],
+    isDark = true,
+    filters = $bindable({
+      selectedMonth: 'all',
+      sortBy: 'gross_revenue',
+      searchQuery: '',
+      currentPage: 1,
+    }),
+  } = $props();
 
-  let selectedMonth = $state('all');
-  let sortBy = $state('gross_revenue');
-  let searchQuery = $state('');
-  let currentPage = $state(1);
+  let selectedMonth = $derived(filters.selectedMonth ?? 'all');
+  let sortBy = $derived(filters.sortBy ?? 'gross_revenue');
+  let searchQuery = $derived(filters.searchQuery ?? '');
+  let currentPage = $derived(filters.currentPage ?? 1);
   const pageSize = 15;
 
   function formatCurrency(val) {
@@ -409,9 +419,9 @@
         <select
           id="fulfillment-month"
           class="filter-select"
-          bind:value={selectedMonth}
+          bind:value={filters.selectedMonth}
           onchange={() => {
-            currentPage = 1;
+            filters.currentPage = 1;
           }}
         >
           <option value="all">All Months</option>
@@ -426,9 +436,9 @@
         <select
           id="fulfillment-sort"
           class="filter-select"
-          bind:value={sortBy}
+          bind:value={filters.sortBy}
           onchange={() => {
-            currentPage = 1;
+            filters.currentPage = 1;
           }}
         >
           <option value="gross_revenue">Gross Revenue</option>
@@ -530,9 +540,9 @@
         <input
           type="text"
           placeholder="Search state or code..."
-          bind:value={searchQuery}
+          bind:value={filters.searchQuery}
           oninput={() => {
-            currentPage = 1;
+            filters.currentPage = 1;
           }}
           class="search-input"
         />
@@ -599,7 +609,7 @@
           type="button"
           class="btn"
           disabled={safePage <= 1}
-          onclick={() => (currentPage = safePage - 1)}
+          onclick={() => (filters.currentPage = safePage - 1)}
         >
           Previous
         </button>
@@ -608,7 +618,7 @@
           type="button"
           class="btn"
           disabled={safePage >= totalPages}
-          onclick={() => (currentPage = safePage + 1)}
+          onclick={() => (filters.currentPage = safePage + 1)}
         >
           Next
         </button>

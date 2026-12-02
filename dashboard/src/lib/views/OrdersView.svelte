@@ -2,13 +2,23 @@
   import EChart from "../components/EChart.svelte";
   import { readChartColors } from "../chartTheme.js";
 
-  let { orders = [], isDark = true } = $props();
+  let {
+    orders = [],
+    isDark = true,
+    filters = $bindable({
+      selectedMonth: "all",
+      selectedRegion: "all",
+      statusFilter: "all",
+      searchQuery: "",
+      currentPage: 1,
+    }),
+  } = $props();
 
-  let selectedMonth = $state("all");
-  let selectedRegion = $state("all");
-  let searchQuery = $state("");
-  let statusFilter = $state("all");
-  let currentPage = $state(1);
+  let selectedMonth = $derived(filters.selectedMonth ?? "all");
+  let selectedRegion = $derived(filters.selectedRegion ?? "all");
+  let searchQuery = $derived(filters.searchQuery ?? "");
+  let statusFilter = $derived(filters.statusFilter ?? "all");
+  let currentPage = $derived(filters.currentPage ?? 1);
   const pageSize = 12;
 
   const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -364,9 +374,9 @@
         <select
           id="orders-month"
           class="filter-select"
-          bind:value={selectedMonth}
+          bind:value={filters.selectedMonth}
           onchange={() => {
-            currentPage = 1;
+            filters.currentPage = 1;
           }}
         >
           <option value="all">All Months</option>
@@ -381,9 +391,9 @@
         <select
           id="orders-region"
           class="filter-select"
-          bind:value={selectedRegion}
+          bind:value={filters.selectedRegion}
           onchange={() => {
-            currentPage = 1;
+            filters.currentPage = 1;
           }}
         >
           <option value="all">All Regions</option>
@@ -454,9 +464,9 @@
         <input
           type="text"
           placeholder="Search order, customer ID, or email..."
-          bind:value={searchQuery}
+          bind:value={filters.searchQuery}
           oninput={() => {
-            currentPage = 1;
+            filters.currentPage = 1;
           }}
           class="search-input"
         />
@@ -468,8 +478,8 @@
           class="pill-btn"
           class:is-active={statusFilter === "all"}
           onclick={() => {
-            statusFilter = "all";
-            currentPage = 1;
+            filters.statusFilter = "all";
+            filters.currentPage = 1;
           }}
         >
           All ({orders.length})
@@ -479,8 +489,8 @@
           class="pill-btn"
           class:is-active={statusFilter === "paid"}
           onclick={() => {
-            statusFilter = "paid";
-            currentPage = 1;
+            filters.statusFilter = "paid";
+            filters.currentPage = 1;
           }}
         >
           Paid
@@ -490,8 +500,8 @@
           class="pill-btn"
           class:is-active={statusFilter === "partially_refunded"}
           onclick={() => {
-            statusFilter = "partially_refunded";
-            currentPage = 1;
+            filters.statusFilter = "partially_refunded";
+            filters.currentPage = 1;
           }}
         >
           Partial
@@ -501,8 +511,8 @@
           class="pill-btn"
           class:is-active={statusFilter === "refunded"}
           onclick={() => {
-            statusFilter = "refunded";
-            currentPage = 1;
+            filters.statusFilter = "refunded";
+            filters.currentPage = 1;
           }}
         >
           Refunded
@@ -580,7 +590,7 @@
         type="button"
         class="btn"
         disabled={safePage <= 1}
-        onclick={() => (currentPage = safePage - 1)}
+        onclick={() => (filters.currentPage = safePage - 1)}
       >
         Previous
       </button>
@@ -589,7 +599,7 @@
         type="button"
         class="btn"
         disabled={safePage >= totalPages}
-        onclick={() => (currentPage = safePage + 1)}
+        onclick={() => (filters.currentPage = safePage + 1)}
       >
         Next
       </button>

@@ -2,7 +2,17 @@
   import EChart from '../components/EChart.svelte';
   import { readChartColors } from '../chartTheme.js';
 
-  let { customers = [], isDark = true } = $props();
+  let {
+    customers = [],
+    isDark = true,
+    filters = $bindable({
+      selectedCohort: 'all',
+      sortBy: 'lifetime_spend',
+      segmentFilter: 'all',
+      searchQuery: '',
+      currentPage: 1,
+    }),
+  } = $props();
 
   const RFM_SEGMENTS = ['Champions', 'Loyalists', 'Potential', 'At-Risk', 'Churned'];
   const SEGMENT_BADGES = {
@@ -13,11 +23,11 @@
     Churned: 'down',
   };
 
-  let selectedCohort = $state('all');
-  let sortBy = $state('lifetime_spend');
-  let searchQuery = $state('');
-  let segmentFilter = $state('all');
-  let currentPage = $state(1);
+  let selectedCohort = $derived(filters.selectedCohort ?? 'all');
+  let sortBy = $derived(filters.sortBy ?? 'lifetime_spend');
+  let searchQuery = $derived(filters.searchQuery ?? '');
+  let segmentFilter = $derived(filters.segmentFilter ?? 'all');
+  let currentPage = $derived(filters.currentPage ?? 1);
   const pageSize = 12;
 
   function formatCurrency(val) {
@@ -279,9 +289,9 @@
         <select
           id="cust-cohort"
           class="filter-select"
-          bind:value={selectedCohort}
+          bind:value={filters.selectedCohort}
           onchange={() => {
-            currentPage = 1;
+            filters.currentPage = 1;
           }}
         >
           <option value="all">All Cohorts</option>
@@ -296,9 +306,9 @@
         <select
           id="cust-sort"
           class="filter-select"
-          bind:value={sortBy}
+          bind:value={filters.sortBy}
           onchange={() => {
-            currentPage = 1;
+            filters.currentPage = 1;
           }}
         >
           <option value="lifetime_spend">Lifetime Spend</option>
@@ -352,9 +362,9 @@
           <input
             type="text"
             placeholder="Search customer email or ID..."
-            bind:value={searchQuery}
+            bind:value={filters.searchQuery}
             oninput={() => {
-              currentPage = 1;
+              filters.currentPage = 1;
             }}
             class="search-input"
           />
@@ -366,8 +376,8 @@
             class="pill-btn"
             class:is-active={segmentFilter === 'all'}
             onclick={() => {
-              segmentFilter = 'all';
-              currentPage = 1;
+              filters.segmentFilter = 'all';
+              filters.currentPage = 1;
             }}
           >
             All ({cohortScopedCustomers.length})
@@ -378,8 +388,8 @@
               class="pill-btn"
               class:is-active={segmentFilter === seg}
               onclick={() => {
-                segmentFilter = seg;
-                currentPage = 1;
+                filters.segmentFilter = seg;
+                filters.currentPage = 1;
               }}
             >
               {seg} ({segmentCounts[seg] || 0})
@@ -451,7 +461,7 @@
           type="button"
           class="btn"
           disabled={safePage <= 1}
-          onclick={() => (currentPage = safePage - 1)}
+          onclick={() => (filters.currentPage = safePage - 1)}
         >
           Previous
         </button>
@@ -460,7 +470,7 @@
           type="button"
           class="btn"
           disabled={safePage >= totalPages}
-          onclick={() => (currentPage = safePage + 1)}
+          onclick={() => (filters.currentPage = safePage + 1)}
         >
           Next
         </button>
