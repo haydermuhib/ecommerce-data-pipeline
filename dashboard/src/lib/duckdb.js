@@ -16,6 +16,7 @@ const SHARED_MARTS = [
   'mart_product_performance.parquet',
   'mart_fulfillment_sla.parquet',
   'mart_regional_sales.parquet',
+  'mart_marketing_channels.parquet',
 ];
 const ANALYST_MARTS = ['fct_orders.parquet', 'dim_customers.parquet', ...SHARED_MARTS];
 
@@ -116,21 +117,26 @@ export async function initDuckDB(token, role) {
       const files = ROLE_MARTS[role] || ROLE_MARTS.viewer;
       const apiBase = getApiBaseUrl();
 
-      for (const file of files) {
-        const res = await fetch(`${apiBase}/marts/${file}`, {
-          headers: { Authorization: `Bearer ${token}` },
-          cache: 'no-store',
-        });
-        ensureCurrentGeneration();
+      const buffers = await Promise.all(
+        files.map(async (file) => {
+          const res = await fetch(`${apiBase}/marts/${file}`, {
+            headers: { Authorization: `Bearer ${token}` },
+            cache: 'no-store',
+          });
+          ensureCurrentGeneration();
 
-        if (!res.ok) {
-          const err = new Error(`Failed to load ${file} (${res.status})`);
-          err.status = res.status;
-          throw err;
-        }
-        const buffer = await res.arrayBuffer();
-        ensureCurrentGeneration();
+          if (!res.ok) {
+            const err = new Error(`Failed to load ${file} (${res.status})`);
+            err.status = res.status;
+            throw err;
+          }
+          const buffer = await res.arrayBuffer();
+          ensureCurrentGeneration();
+          return { file, buffer };
+        })
+      );
 
+      for (const { file, buffer } of buffers) {
         await localDb.registerFileBuffer(file, new Uint8Array(buffer));
         ensureCurrentGeneration();
       }
@@ -138,11 +144,13 @@ export async function initDuckDB(token, role) {
       localConn = await localDb.connect();
       ensureCurrentGeneration();
 
-      for (const file of files) {
-        const viewName = file.replace('.parquet', '');
-        await localConn.query(`CREATE OR REPLACE VIEW ${viewName} AS SELECT * FROM '${file}';`);
-        ensureCurrentGeneration();
-      }
+      await Promise.all(
+        files.map((file) => {
+          const viewName = file.replace('.parquet', '');
+          return localConn.query(`CREATE OR REPLACE VIEW ${viewName} AS SELECT * FROM '${file}';`);
+        })
+      );
+      ensureCurrentGeneration();
 
       ensureCurrentGeneration();
       workerInstance = localWorker;
@@ -166,11 +174,57 @@ export async function initDuckDB(token, role) {
   return currentPromise;
 }
 
+function normalizeArrowEpochMs(raw) {
+  if (raw === null || raw === undefined) return null;
+  if (raw instanceof Date) return Number.isNaN(raw.getTime()) ? null : raw;
+  const num = typeof raw === 'bigint' ? Number(raw) : Number(raw);
+  if (Number.isFinite(num)) {
+    // Microsecond or nanosecond epochs exceed realistic millisecond ranges (~year 3000 = 3.25e13)
+    const ms = Math.abs(num) > 1e14 ? Math.trunc(num / 1000) : num;
+    const d = new Date(ms);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  const d = new Date(String(raw));
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function normalizeRow(rawRow, fieldKinds) {
+  const out = {};
+  for (const [key, val] of Object.entries(rawRow)) {
+    if (val === null || val === undefined) {
+      out[key] = val;
+      continue;
+    }
+    const kind = fieldKinds.get(key);
+    if (kind === 'date') {
+      const d = normalizeArrowEpochMs(val);
+      out[key] = d ? d.toISOString().slice(0, 10) : String(val);
+    } else if (kind === 'timestamp') {
+      const d = normalizeArrowEpochMs(val);
+      out[key] = d ? d.toISOString() : String(val);
+    } else if (typeof val === 'bigint') {
+      out[key] = Number(val);
+    } else {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
 /**
- * Execute a SQL query against the authenticated DuckDB session and return plain row objects.
+ * Execute a SQL query against the authenticated DuckDB session and return normalized row objects.
  */
 export async function queryDuckDB(sql, token, role) {
   const c = await initDuckDB(token, role);
   const arrowResult = await c.query(sql);
-  return arrowResult.toArray().map((row) => row.toJSON());
+  const fieldKinds = new Map();
+  for (const field of arrowResult.schema?.fields || []) {
+    const typeName = String(field.type || '');
+    if (typeName.startsWith('Date')) {
+      fieldKinds.set(field.name, 'date');
+    } else if (typeName.startsWith('Timestamp')) {
+      fieldKinds.set(field.name, 'timestamp');
+    }
+  }
+  return arrowResult.toArray().map((row) => normalizeRow(row.toJSON(), fieldKinds));
 }

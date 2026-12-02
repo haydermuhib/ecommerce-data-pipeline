@@ -140,6 +140,133 @@ def _sample_order_timestamp_for_day(
     return dt
 
 
+def _sample_trailing_24h_timestamp(
+    rng: np.random.Generator,
+    now_local: datetime.datetime,
+) -> datetime.datetime:
+    """Sample a timestamp across the trailing 24 hours weighted by US retail hours."""
+    window_start = now_local - datetime.timedelta(hours=24)
+    slot_starts = [
+        (now_local - datetime.timedelta(hours=offset)).replace(minute=0, second=0, microsecond=0)
+        for offset in range(25)
+    ]
+    weights = np.array([HOUR_OF_DAY_WEIGHTS[s.hour] for s in slot_starts], dtype=float)
+    probs = weights / weights.sum()
+    chosen_slot = slot_starts[int(rng.choice(len(slot_starts), p=probs))]
+    dt = chosen_slot + datetime.timedelta(
+        minutes=int(rng.integers(0, 60)),
+        seconds=int(rng.integers(0, 60)),
+    )
+    if dt < window_start:
+        dt = window_start + datetime.timedelta(minutes=int(rng.integers(1, 30)))
+    if dt > now_local:
+        dt = now_local - datetime.timedelta(seconds=int(rng.integers(1, 60)))
+    return dt
+
+
+def _build_product_probs(num_variants: int) -> np.ndarray:
+    ranks = np.arange(1, num_variants + 1)
+    zipf_weights = 1.0 / (ranks ** 1.3)
+    return zipf_weights / zipf_weights.sum()
+
+
+def _generate_customer_identity(
+    fake: Faker,
+    rng: np.random.Generator,
+) -> tuple[str, str, str, dict[str, str]]:
+    fn = fake.first_name()
+    ln = fake.last_name()
+    domain = str(rng.choice(EMAIL_DOMAINS))
+    clean_fn = "".join(c for c in fn if c.isalnum()).lower()
+    clean_ln = "".join(c for c in ln if c.isalnum()).lower()
+    email = f"{clean_fn}.{clean_ln}{rng.integers(10, 999)}@{domain}"
+    state, state_code = _sample_weighted_state(rng)
+    address = {
+        "first_name": fn,
+        "last_name": ln,
+        "address1": fake.street_address(),
+        "city": fake.city(),
+        "province": state,
+        "province_code": state_code,
+        "country": "United States",
+        "zip": fake.postcode(),
+    }
+    return fn, ln, email, address
+
+
+def _sample_basket_and_status(
+    rng: np.random.Generator,
+    variants: list[dict[str, Any]],
+    product_probs: np.ndarray,
+) -> tuple[list[dict[str, Any]], float, str]:
+    basket_size = int(np.clip(rng.poisson(lam=1.2) + 1, 1, 4))
+    chosen_indices = rng.choice(len(variants), size=basket_size, p=product_probs)
+
+    line_items = []
+    order_subtotal = 0.0
+    for idx in chosen_indices:
+        variant = variants[int(idx)]
+        qty = int(rng.choice([1, 2, 3], p=[0.75, 0.20, 0.05]))
+        item_price = float(variant["price"])
+        order_subtotal += item_price * qty
+        line_items.append({
+            "variant_id": variant["variant_id"],
+            "quantity": qty,
+            "price": str(item_price),
+        })
+
+    refund_roll = float(rng.random())
+    if refund_roll < 0.08:
+        financial_status = "refunded"
+    elif refund_roll < 0.12:
+        financial_status = "partially_refunded"
+    else:
+        financial_status = "paid"
+
+    return line_items, order_subtotal, financial_status
+
+
+def _build_order_payload(
+    *,
+    email: str,
+    first_name: str,
+    last_name: str,
+    address: dict[str, str],
+    order_time: datetime.datetime,
+    financial_status: str,
+    fulfillment_status: str | None,
+    line_items: list[dict[str, Any]],
+    order_subtotal: float,
+    tags: str,
+) -> dict[str, Any]:
+    return {
+        "order": {
+            "email": email,
+            "created_at": order_time.isoformat(),
+            "processed_at": order_time.isoformat(),
+            "financial_status": financial_status,
+            "fulfillment_status": fulfillment_status,
+            "customer": {
+                "first_name": first_name,
+                "last_name": last_name,
+                "email": email,
+            },
+            "billing_address": address,
+            "shipping_address": address,
+            "line_items": line_items,
+            "tags": tags,
+            "test": True,
+            "transactions": [
+                {
+                    "kind": "sale",
+                    "status": "success",
+                    "amount": str(round(order_subtotal, 2)),
+                }
+            ],
+        }
+    }
+
+
 def _sample_seasonal_datetime(
     rng: np.random.Generator,
     start_dt: datetime.datetime,
@@ -183,35 +310,14 @@ def generate_customer_profiles(num_customers: int = 100, seed: int = 42) -> list
     )
 
     for i in range(num_customers):
-        fn = fake.first_name()
-        ln = fake.last_name()
-        domain = str(rng.choice(EMAIL_DOMAINS))
-        cust_id = 1000 + i
-        clean_fn = "".join(c for c in fn if c.isalnum()).lower()
-        clean_ln = "".join(c for c in ln if c.isalnum()).lower()
-        email = f"{clean_fn}.{clean_ln}{rng.integers(10, 999)}@{domain}"
-
-        street = fake.street_address()
-        city = fake.city()
-        state, state_code = _sample_weighted_state(rng)
-        postcode = fake.postcode()
-
+        fn, ln, email, address = _generate_customer_identity(fake, rng)
         customers.append({
-            "customer_id": cust_id,
+            "customer_id": 1000 + i,
             "first_name": fn,
             "last_name": ln,
             "email": email,
             "segment": str(segment_choices[i]),
-            "shipping_address": {
-                "first_name": fn,
-                "last_name": ln,
-                "address1": street,
-                "city": city,
-                "province": state,
-                "province_code": state_code,
-                "country": "United States",
-                "zip": postcode,
-            },
+            "shipping_address": address,
         })
     return customers
 
@@ -242,10 +348,7 @@ def simulate_order_stream(
     customers = generate_customer_profiles(num_customers, seed=seed)
 
     # Zipfian product popularity distribution
-    num_variants = len(variants)
-    ranks = np.arange(1, num_variants + 1)
-    zipf_weights = 1.0 / (ranks ** 1.3)
-    product_probs = zipf_weights / zipf_weights.sum()
+    product_probs = _build_product_probs(len(variants))
 
     now = reference_now if reference_now is not None else datetime.datetime.now(datetime.timezone.utc)
     if now.tzinfo is None:
@@ -272,62 +375,26 @@ def simulate_order_stream(
             if current_order_date > now_local:
                 break
 
-            # Basket size: zero-truncated poisson (min 1, max 4)
-            basket_size = int(np.clip(rng.poisson(lam=1.2) + 1, 1, 4))
-            chosen_indices = rng.choice(num_variants, size=basket_size, p=product_probs)
-
-            line_items = []
-            order_subtotal = 0.0
-            for idx in chosen_indices:
-                variant = variants[int(idx)]
-                qty = int(rng.choice([1, 2, 3], p=[0.75, 0.20, 0.05]))
-                item_price = float(variant["price"])
-                order_subtotal += item_price * qty
-                line_items.append({
-                    "variant_id": variant["variant_id"],
-                    "quantity": qty,
-                    "price": str(item_price),
-                })
-
-            # Financial and refund statuses
-            refund_roll = float(rng.random())
-            if refund_roll < 0.08:
-                financial_status = "refunded"
-            elif refund_roll < 0.12:
-                financial_status = "partially_refunded"
-            else:
-                financial_status = "paid"
+            line_items, order_subtotal, financial_status = _sample_basket_and_status(
+                rng, variants, product_probs
+            )
 
             # Shipping and fulfillment latency
             transit_days = _sample_transit_days(rng)
             is_fulfilled = (now_local - current_order_date).days > transit_days
 
-            order_payload = {
-                "order": {
-                    "email": cust["email"],
-                    "created_at": current_order_date.isoformat(),
-                    "processed_at": current_order_date.isoformat(),
-                    "financial_status": financial_status,
-                    "fulfillment_status": "fulfilled" if is_fulfilled else None,
-                    "customer": {
-                        "first_name": cust["first_name"],
-                        "last_name": cust["last_name"],
-                        "email": cust["email"],
-                    },
-                    "billing_address": cust["shipping_address"],
-                    "shipping_address": cust["shipping_address"],
-                    "line_items": line_items,
-                    "tags": f"segment_{segment}, transit_days_{transit_days}",
-                    "test": True,
-                    "transactions": [
-                        {
-                            "kind": "sale",
-                            "status": "success",
-                            "amount": str(round(order_subtotal, 2)),
-                        }
-                    ],
-                }
-            }
+            order_payload = _build_order_payload(
+                email=cust["email"],
+                first_name=cust["first_name"],
+                last_name=cust["last_name"],
+                address=cust["shipping_address"],
+                order_time=current_order_date,
+                financial_status=financial_status,
+                fulfillment_status="fulfilled" if is_fulfilled else None,
+                line_items=line_items,
+                order_subtotal=order_subtotal,
+                tags=f"segment_{segment}, transit_days_{transit_days}",
+            )
             orders.append(order_payload)
 
             # Next repurchase interval: exponential distribution
@@ -367,7 +434,6 @@ def simulate_daily_orders(
     if now.tzinfo is None:
         now = now.replace(tzinfo=datetime.timezone.utc)
     now_local = now.astimezone(RETAIL_TZ)
-    window_start_local = now_local - datetime.timedelta(hours=24)
 
     if num_orders is None:
         num_orders = int(np.clip(rng.poisson(lam=4), 1, 8))
@@ -376,98 +442,31 @@ def simulate_daily_orders(
     if seed is not None:
         Faker.seed(seed)
 
-    # Product popularity
-    num_variants = len(variants)
-    ranks = np.arange(1, num_variants + 1)
-    zipf_weights = 1.0 / (ranks ** 1.3)
-    product_probs = zipf_weights / zipf_weights.sum()
+    product_probs = _build_product_probs(len(variants))
 
     orders = []
     for _ in range(num_orders):
-        # Time distributed over past 24 hours weighted toward US afternoon/evening shopping hours
-        order_time = _sample_order_timestamp_for_day(
-            rng,
-            now_local.date(),
-            min_dt=window_start_local,
-            max_dt=now_local,
+        order_time = _sample_trailing_24h_timestamp(rng, now_local)
+        fn, ln, email, address = _generate_customer_identity(fake, rng)
+        line_items, order_subtotal, financial_status = _sample_basket_and_status(
+            rng, variants, product_probs
         )
-
-        # Demographics
-        fn = fake.first_name()
-        ln = fake.last_name()
-        domain = str(rng.choice(EMAIL_DOMAINS))
-        clean_fn = "".join(c for c in fn if c.isalnum()).lower()
-        clean_ln = "".join(c for c in ln if c.isalnum()).lower()
-        email = f"{clean_fn}.{clean_ln}{rng.integers(10, 999)}@{domain}"
-
-        street = fake.street_address()
-        city = fake.city()
-        state, state_code = _sample_weighted_state(rng)
-        postcode = fake.postcode()
-        address = {
-            "first_name": fn,
-            "last_name": ln,
-            "address1": street,
-            "city": city,
-            "province": state,
-            "province_code": state_code,
-            "country": "United States",
-            "zip": postcode,
-        }
-
-        # Basket size: zero-truncated poisson
-        basket_size = int(np.clip(rng.poisson(lam=1.2) + 1, 1, 4))
-        chosen_indices = rng.choice(num_variants, size=basket_size, p=product_probs)
-
-        line_items = []
-        order_subtotal = 0.0
-        for idx in chosen_indices:
-            variant = variants[int(idx)]
-            qty = int(rng.choice([1, 2, 3], p=[0.75, 0.20, 0.05]))
-            item_price = float(variant["price"])
-            order_subtotal += item_price * qty
-            line_items.append({
-                "variant_id": variant["variant_id"],
-                "quantity": qty,
-                "price": str(item_price),
-            })
-
-        refund_roll = float(rng.random())
-        if refund_roll < 0.08:
-            financial_status = "refunded"
-        elif refund_roll < 0.12:
-            financial_status = "partially_refunded"
-        else:
-            financial_status = "paid"
-
         transit_days = _sample_transit_days(rng)
 
-        orders.append({
-            "order": {
-                "email": email,
-                "created_at": order_time.isoformat(),
-                "processed_at": order_time.isoformat(),
-                "financial_status": financial_status,
-                "fulfillment_status": "fulfilled",
-                "customer": {
-                    "first_name": fn,
-                    "last_name": ln,
-                    "email": email,
-                },
-                "billing_address": address,
-                "shipping_address": address,
-                "line_items": line_items,
-                "tags": f"daily_increment, transit_days_{transit_days}",
-                "test": True,
-                "transactions": [
-                    {
-                        "kind": "sale",
-                        "status": "success",
-                        "amount": str(round(order_subtotal, 2)),
-                    }
-                ],
-            }
-        })
+        orders.append(
+            _build_order_payload(
+                email=email,
+                first_name=fn,
+                last_name=ln,
+                address=address,
+                order_time=order_time,
+                financial_status=financial_status,
+                fulfillment_status="fulfilled",
+                line_items=line_items,
+                order_subtotal=order_subtotal,
+                tags=f"daily_increment, transit_days_{transit_days}",
+            )
+        )
 
     orders.sort(key=lambda o: o["order"]["created_at"])
     return orders

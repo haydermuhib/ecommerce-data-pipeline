@@ -13,29 +13,13 @@ import time
 from typing import Any
 import requests
 
+from src.ingestion.shopify_client import (
+    execute_with_rate_limit,
+    parse_rate_limit_header,
+    resolve_shopify_context,
+)
+
 logger = logging.getLogger(__name__)
-
-
-def parse_rate_limit_header(header_val: str | None) -> tuple[int, int]:
-    """Parse the Shopify API call limit response header.
-
-    Shopify returns 'X-Shopify-Shop-Api-Call-Limit' formatted as 'current/max'
-    (e.g., '32/40').
-
-    Args:
-        header_val: Raw header string value or None.
-
-    Returns:
-        Tuple of (current_calls, max_limit). Defaults to (0, 40) if missing or malformed.
-    """
-    if not header_val or "/" not in header_val:
-        return 0, 40
-
-    parts = header_val.split("/")
-    try:
-        return int(parts[0].strip()), int(parts[1].strip())
-    except (ValueError, IndexError):
-        return 0, 40
 
 
 def parse_link_header(link_header: str | None) -> str | None:
@@ -100,59 +84,22 @@ def fetch_shopify_orders(
         ValueError: If store credentials cannot be resolved.
         requests.HTTPError: If an unhandled non-2xx status code occurs.
     """
-    resolved_shop = (shop_name or os.getenv("SHOPIFY_SHOP_NAME", "")).strip()
-    resolved_token = (access_token or os.getenv("SHOPIFY_ACCESS_TOKEN", "")).strip()
-    resolved_version = (api_version or os.getenv("SHOPIFY_API_VERSION", "2024-07")).strip()
-
-    if not resolved_shop or not resolved_token:
-        raise ValueError(
-            "Shopify credentials missing. Provide shop_name and access_token "
-            "or set SHOPIFY_SHOP_NAME and SHOPIFY_ACCESS_TOKEN in environment."
-        )
-
-    clean_shop = (
-        resolved_shop.replace("https://", "")
-        .replace("http://", "")
-        .replace(".myshopify.com", "")
-        .strip("/")
+    clean_shop, resolved_version, headers = resolve_shopify_context(
+        shop_name, access_token, api_version
     )
     base_url = f"https://{clean_shop}.myshopify.com/admin/api/{resolved_version}/orders.json"
-    headers = {
-        "X-Shopify-Access-Token": resolved_token,
-        "Content-Type": "application/json",
-    }
 
     url: str | None = f"{base_url}?status=any&limit={limit}"
     all_orders: list[dict[str, Any]] = []
     page_count = 0
 
     while url:
-        attempt = 0
-        max_retries = 3
-        response: requests.Response | None = None
-
-        while attempt < max_retries:
-            response = requests.get(url, headers=headers, timeout=20)
-            if response.status_code == 429:
-                retry_after_str = response.headers.get("Retry-After", "2.0")
-                try:
-                    retry_after = float(retry_after_str)
-                except ValueError:
-                    retry_after = 2.0
-
-                backoff = retry_after * (2 ** attempt)
-                logger.warning(
-                    "Rate limit reached (HTTP 429). Retrying in %.2f seconds (attempt %d/%d).",
-                    backoff,
-                    attempt + 1,
-                    max_retries,
-                )
-                time.sleep(backoff)
-                attempt += 1
-                continue
-
-            response.raise_for_status()
-            break
+        target_url = url
+        response = execute_with_rate_limit(
+            lambda target=target_url: requests.get(target, headers=headers, timeout=20),
+            max_retries=3,
+            sleep_fn=time.sleep,
+        )
 
         if response is None or response.status_code != 200:
             if response is not None:
@@ -164,19 +111,6 @@ def fetch_shopify_orders(
         orders = data.get("orders", [])
         all_orders.extend(orders)
         logger.info("Page %d retrieved: %d orders (total so far: %d)", page_count, len(orders), len(all_orders))
-
-        # Check leaky bucket usage and throttle proactively if usage exceeds 32
-        limit_header = response.headers.get("X-Shopify-Shop-Api-Call-Limit")
-        current_calls, max_limit = parse_rate_limit_header(limit_header)
-        if current_calls > 32:
-            drain_seconds = max(1.0, (current_calls - 30) / 2.0)
-            logger.info(
-                "Call limit at %d/%d. Throttling for %.2f seconds.",
-                current_calls,
-                max_limit,
-                drain_seconds,
-            )
-            time.sleep(drain_seconds)
 
         link_header = response.headers.get("Link")
         url = parse_link_header(link_header)

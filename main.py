@@ -15,6 +15,7 @@ from dotenv import load_dotenv
 from src.seeding.catalog import fetch_catalog
 from src.seeding.simulator import simulate_order_stream, simulate_daily_orders
 from src.seeding.pusher import delete_orders_live, push_orders_dry_run, push_orders_live
+from src.ingestion.external_sources import generate_external_sources
 from src.ingestion.fetch_shopify import fetch_shopify_orders
 from src.transform.models import build_analytical_marts
 from src.export.r2_sync import upload_marts_to_r2
@@ -81,7 +82,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             catalog = fetch_catalog(shop, token, version)
             if args.daily:
                 print(f"Found {len(catalog)} variants. Simulating daily order increment...")
-                orders = simulate_daily_orders(catalog, num_orders=args.orders if args.orders != 100 else None, seed=42)
+                orders = simulate_daily_orders(catalog, num_orders=args.orders if args.orders != 100 else None, seed=None)
             else:
                 print(f"Found {len(catalog)} variants. Simulating order stream...")
                 sim_kwargs: dict[str, Any] = {"target_orders": args.orders, "seed": 42}
@@ -106,6 +107,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     elif args.command == "ingest":
         print(f"Ingesting orders from {shop}...")
         orders = fetch_shopify_orders(shop, token, version)
+        if os.path.exists("data/raw/shopify_orders.json"):
+            generate_external_sources("data/raw/shopify_orders.json")
         print(f"Ingestion complete: {len(orders)} orders saved to data/raw/shopify_orders.json")
 
     elif args.command == "transform":
@@ -122,7 +125,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if getattr(args, "seed_daily", False):
             print(f"Fetching catalog from shop: {shop}...")
             catalog = fetch_catalog(shop, token, version)
-            orders = simulate_daily_orders(catalog, seed=42)
+            orders = simulate_daily_orders(catalog, seed=None)
             if getattr(args, "live", False):
                 print(f"Pushing {len(orders)} daily orders to live Shopify store...")
                 count = push_orders_live(orders, shop, token, version)
@@ -132,6 +135,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         print("Starting full pipeline run...")
         orders = fetch_shopify_orders(shop, token, version)
+        if os.path.exists("data/raw/shopify_orders.json"):
+            generate_external_sources("data/raw/shopify_orders.json")
         print(f"Ingested {len(orders)} orders.")
         metrics = build_analytical_marts()
         print(f"Transformed {metrics['total_orders']} orders.")

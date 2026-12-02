@@ -5,9 +5,10 @@ and normalizes records for downstream order simulation.
 """
 
 from typing import Any
-import os
 import requests
 from dotenv import load_dotenv
+
+from src.ingestion.shopify_client import resolve_shopify_context
 
 load_dotenv()
 
@@ -65,27 +66,10 @@ def fetch_catalog(
     Returns:
         List of extracted product variants.
     """
-    resolved_shop = (shop_name or os.getenv("SHOPIFY_SHOP_NAME", "")).strip()
-    resolved_token = (access_token or os.getenv("SHOPIFY_ACCESS_TOKEN", "")).strip()
-    resolved_version = (api_version or os.getenv("SHOPIFY_API_VERSION", "2024-07")).strip()
-
-    if not resolved_shop or not resolved_token:
-        raise ValueError(
-            "Shopify credentials missing. Provide shop_name and access_token "
-            "or set SHOPIFY_SHOP_NAME and SHOPIFY_ACCESS_TOKEN in .env"
-        )
-
-    clean_shop = (
-        resolved_shop.replace("https://", "")
-        .replace("http://", "")
-        .replace(".myshopify.com", "")
-        .strip("/")
+    clean_shop, resolved_version, headers = resolve_shopify_context(
+        shop_name, access_token, api_version
     )
     url = f"https://{clean_shop}.myshopify.com/admin/api/{resolved_version}/products.json?limit=250"
-    headers = {
-        "X-Shopify-Access-Token": resolved_token,
-        "Content-Type": "application/json"
-    }
 
     response = requests.get(url, headers=headers, timeout=15)
     response.raise_for_status()

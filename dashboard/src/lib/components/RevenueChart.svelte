@@ -1,6 +1,7 @@
 <script>
   import EChart from './EChart.svelte';
   import { readChartColors } from '../chartTheme.js';
+  import { escapeHtml, formatCurrency, formatDateShort, toDate } from '../format.js';
 
   let { data = [], isDark = true } = $props();
   let timeFilter = $state('all');
@@ -8,31 +9,24 @@
 
   let filteredData = $derived.by(() => {
     if (!data || data.length === 0) return [];
-    if (timeFilter === '30d') return data.slice(-30);
-    if (timeFilter === '60d') return data.slice(-60);
-    return data;
+    if (timeFilter === 'all') return data;
+    const days = timeFilter === '30d' ? 30 : 60;
+    let maxMs = -Infinity;
+    for (const row of data) {
+      const ms = toDate(row.order_date)?.getTime();
+      if (ms !== undefined && ms > maxMs) maxMs = ms;
+    }
+    if (!Number.isFinite(maxMs)) return data;
+    const cutoff = maxMs - days * 86_400_000;
+    return data.filter((row) => {
+      const ms = toDate(row.order_date)?.getTime();
+      return ms !== undefined && ms > cutoff;
+    });
   });
 
   function formatIsoDate(val) {
-    if (val === null || val === undefined || val === '') return '';
-    if (typeof val === 'number' || /^\d+$/.test(String(val))) {
-      const ms = Number(val);
-      const parsed = new Date(ms);
-      if (!Number.isNaN(parsed.getTime())) {
-        return parsed.toISOString().slice(0, 10);
-      }
-    }
-    if (val instanceof Date && !Number.isNaN(val.getTime())) {
-      return val.toISOString().slice(0, 10);
-    }
-    return String(val).slice(0, 10);
-  }
-
-  function formatAxisDate(isoStr) {
-    if (!isoStr || isoStr.length < 10) return isoStr;
-    const d = new Date(`${isoStr}T00:00:00Z`);
-    if (Number.isNaN(d.getTime())) return isoStr;
-    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+    const d = toDate(val);
+    return d ? d.toISOString().slice(0, 10) : String(val ?? '').slice(0, 10);
   }
 
   let seriesRows = $derived.by(() => {
@@ -91,9 +85,8 @@
           const item = params?.[0];
           if (!item) return '';
           const idx = item.dataIndex;
-          const rev = Number(revenues[idx] || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
           const orderCount = orders[idx] ?? 0;
-          return `<div style="font-weight:600;margin-bottom:2px;">${dates[idx]}</div><div>$${rev} (${orderCount} ${orderCount === 1 ? 'order' : 'orders'})</div>`;
+          return `<div style="font-weight:600;margin-bottom:2px;">${escapeHtml(dates[idx])}</div><div>${escapeHtml(formatCurrency(revenues[idx]))} (${orderCount} ${orderCount === 1 ? 'order' : 'orders'})</div>`;
         },
       },
       xAxis: {
@@ -106,7 +99,7 @@
           color: c.faint,
           fontSize: 11,
           hideOverlap: true,
-          formatter: (val) => (isMonthly ? val : formatAxisDate(val)),
+          formatter: (val) => (isMonthly ? val : formatDateShort(val)),
         },
       },
       yAxis: {

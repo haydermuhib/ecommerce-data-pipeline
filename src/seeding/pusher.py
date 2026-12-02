@@ -7,29 +7,13 @@ import time
 from typing import Any
 import requests
 
+from src.ingestion.shopify_client import (
+    execute_with_rate_limit,
+    parse_rate_limit_header,
+    resolve_shopify_context,
+)
+
 logger = logging.getLogger(__name__)
-
-
-def parse_rate_limit_header(header_val: str | None) -> tuple[int, int]:
-    """Parse the Shopify API call limit response header.
-
-    Shopify returns 'X-Shopify-Shop-Api-Call-Limit' formatted as 'current/max'
-    (e.g., '32/40').
-
-    Args:
-        header_val: Raw header string value or None.
-
-    Returns:
-        Tuple of (current_calls, max_limit). Defaults to (0, 40) if missing or malformed.
-    """
-    if not header_val or "/" not in header_val:
-        return 0, 40
-
-    parts = header_val.split("/")
-    try:
-        return int(parts[0].strip()), int(parts[1].strip())
-    except (ValueError, IndexError):
-        return 0, 40
 
 
 def push_orders_dry_run(
@@ -56,86 +40,6 @@ def push_orders_dry_run(
     return len(orders)
 
 
-def _resolve_shopify_context(
-    shop_name: str | None = None,
-    access_token: str | None = None,
-    api_version: str = "2024-07",
-) -> tuple[str, str, dict[str, str]]:
-    """Resolve normalized Shopify shop domain, API version, and auth headers."""
-    resolved_shop = (shop_name or os.getenv("SHOPIFY_SHOP_NAME", "")).strip()
-    resolved_token = (access_token or os.getenv("SHOPIFY_ACCESS_TOKEN", "")).strip()
-    resolved_version = (api_version or os.getenv("SHOPIFY_API_VERSION", "2024-07")).strip()
-
-    if not resolved_shop or not resolved_token:
-        raise ValueError(
-            "Shopify credentials missing. Provide shop_name and access_token "
-            "or set SHOPIFY_SHOP_NAME and SHOPIFY_ACCESS_TOKEN in environment."
-        )
-
-    clean_shop = (
-        resolved_shop.replace("https://", "")
-        .replace("http://", "")
-        .replace(".myshopify.com", "")
-        .strip("/")
-    )
-    headers = {
-        "X-Shopify-Access-Token": resolved_token,
-        "Content-Type": "application/json",
-    }
-    return clean_shop, resolved_version, headers
-
-
-def _execute_with_rate_limit(request_fn: Any, max_retries: int = 5) -> requests.Response | None:
-    """Run a Shopify REST call with HTTP 429 backoff and leaky-bucket throttling."""
-    attempt = 0
-    response = None
-    while attempt < max_retries:
-        response = request_fn()
-        if response.status_code == 429:
-            retry_after_str = response.headers.get("Retry-After", "2.0")
-            try:
-                retry_after = float(retry_after_str)
-            except ValueError:
-                retry_after = 2.0
-
-            body_text = str(getattr(response, "text", "") or "").lower()
-            if "minute" in body_text:
-                # Shopify dev stores cap POST /orders.json at 5 orders/minute.
-                backoff_sleep = max(15.0, retry_after) * (attempt + 1)
-            else:
-                backoff_sleep = retry_after * (2 ** attempt)
-
-            logger.warning(
-                "Rate limit exceeded (HTTP 429). Retrying after %.2f seconds (attempt %d/%d).",
-                backoff_sleep,
-                attempt + 1,
-                max_retries,
-            )
-            time.sleep(backoff_sleep)
-            attempt += 1
-            continue
-        break
-
-    if response is not None:
-        limit_header = response.headers.get("X-Shopify-Shop-Api-Call-Limit")
-        current_calls, max_limit = parse_rate_limit_header(limit_header)
-        if current_calls > 32:
-            drain_seconds = max(1.0, (current_calls - 30) / 2.0)
-            logger.info(
-                "Call limit at %d/%d. Throttling for %.2f seconds.",
-                current_calls,
-                max_limit,
-                drain_seconds,
-            )
-            time.sleep(drain_seconds)
-        else:
-            time.sleep(0.3)
-    else:
-        time.sleep(0.3)
-
-    return response
-
-
 def push_orders_live(
     orders: list[dict[str, Any]],
     shop_name: str | None = None,
@@ -145,7 +49,7 @@ def push_orders_live(
     return_stats: bool = False,
 ) -> int | dict[str, int]:
     """Push order payloads to the Shopify Admin REST API with leaky bucket rate limiting."""
-    clean_shop, resolved_version, headers = _resolve_shopify_context(
+    clean_shop, resolved_version, headers = resolve_shopify_context(
         shop_name, access_token, api_version
     )
     url = f"https://{clean_shop}.myshopify.com/admin/api/{resolved_version}/orders.json"
@@ -155,8 +59,10 @@ def push_orders_live(
     failed_count = 0
 
     for i, order in enumerate(to_push):
-        response = _execute_with_rate_limit(
-            lambda payload=order: requests.post(url, headers=headers, json=payload, timeout=15)
+        response = execute_with_rate_limit(
+            lambda payload=order: requests.post(url, headers=headers, json=payload, timeout=15),
+            base_sleep=0.3,
+            sleep_fn=time.sleep,
         )
         if response is not None and response.status_code == 201:
             success_count += 1
@@ -183,14 +89,16 @@ def delete_orders_live(
     api_version: str = "2024-07",
 ) -> int:
     """Delete orders from the Shopify Admin REST API with leaky bucket throttling."""
-    clean_shop, resolved_version, headers = _resolve_shopify_context(
+    clean_shop, resolved_version, headers = resolve_shopify_context(
         shop_name, access_token, api_version
     )
     deleted_count = 0
     for order_id in order_ids:
         url = f"https://{clean_shop}.myshopify.com/admin/api/{resolved_version}/orders/{order_id}.json"
-        response = _execute_with_rate_limit(
-            lambda target=url: requests.delete(target, headers=headers, timeout=15)
+        response = execute_with_rate_limit(
+            lambda target=url: requests.delete(target, headers=headers, timeout=15),
+            base_sleep=0.3,
+            sleep_fn=time.sleep,
         )
         if response is not None and response.status_code in (200, 204):
             deleted_count += 1

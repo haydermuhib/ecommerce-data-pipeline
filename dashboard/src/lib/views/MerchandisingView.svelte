@@ -1,58 +1,25 @@
 <script>
   import MetricCard from '../components/MetricCard.svelte';
   import EChart from '../components/EChart.svelte';
+  import Pagination from '../components/Pagination.svelte';
   import { readChartColors } from '../chartTheme.js';
   import { downloadCsv } from '../csv.js';
+  import { escapeHtml, formatAxisCurrency, formatCurrency, formatNumber } from '../format.js';
 
-  let {
-    products = [],
-    isDark = true,
-    filters = $bindable({
-      selectedMonth: 'all',
-      sortBy: 'gross_revenue',
-      searchQuery: '',
-      currentPage: 1,
-    }),
-  } = $props();
+  let { products = [], isDark = true } = $props();
 
-  let selectedMonth = $derived(filters.selectedMonth ?? 'all');
-  let sortBy = $derived(filters.sortBy ?? 'gross_revenue');
-  let searchQuery = $derived(filters.searchQuery ?? '');
-  let currentPage = $derived(filters.currentPage ?? 1);
+  let selectedMonth = $state('all');
+  let sortBy = $state('gross_revenue');
+  let searchQuery = $state('');
+  let currentPage = $state(1);
   const pageSize = 15;
-
-  function formatCurrency(val) {
-    return (
-      '$' +
-      Number(val || 0).toLocaleString(undefined, {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      })
-    );
-  }
-
-  function formatAxisCurrency(val) {
-    const n = Number(val || 0);
-    if (n >= 1000) {
-      return `$${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k`;
-    }
-    return `$${Math.round(n)}`;
-  }
 
   function truncateLabel(text, maxLen = 18) {
     const str = String(text || '');
     return str.length > maxLen ? `${str.slice(0, maxLen - 1)}...` : str;
   }
 
-  function escapeHtml(str) {
-    return String(str ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
-  }
-
-  let availableMonths = $derived.by(() => {
+  const availableMonths = $derived.by(() => {
     const months = new Set();
     for (const row of products) {
       if (row.order_month) months.add(String(row.order_month));
@@ -60,7 +27,7 @@
     return Array.from(months).sort((a, b) => b.localeCompare(a));
   });
 
-  let aggregatedProducts = $derived.by(() => {
+  const aggregatedProducts = $derived.by(() => {
     const scoped =
       selectedMonth === 'all'
         ? products
@@ -73,6 +40,7 @@
       const units = Number(row.units_sold) || 0;
       const orders = Number(row.order_count) || 0;
       const rev = Number(row.gross_revenue) || 0;
+      const cogs = Number(row.total_cogs) || 0;
       if (!prev) {
         bySku.set(key, {
           product_id: row.product_id,
@@ -80,12 +48,14 @@
           units_sold: units,
           order_count: orders,
           gross_revenue: rev,
+          total_cogs: cogs,
           pareto_focus_pct: row.pareto_focus_pct,
         });
       } else {
         prev.units_sold += units;
         prev.order_count += orders;
         prev.gross_revenue += rev;
+        prev.total_cogs += cogs;
       }
     }
 
@@ -101,9 +71,13 @@
     let runningRev = 0;
     return paretoSorted.map((p) => {
       runningRev += p.gross_revenue;
+      const grossProfit = p.gross_revenue - p.total_cogs;
       return {
         ...p,
         gross_revenue: Number(p.gross_revenue.toFixed(2)),
+        total_cogs: Number(p.total_cogs.toFixed(2)),
+        gross_profit: Number(grossProfit.toFixed(2)),
+        gross_margin_pct: p.gross_revenue > 0 ? (grossProfit / p.gross_revenue) * 100 : 0,
         avg_unit_price: p.units_sold > 0 ? p.gross_revenue / p.units_sold : 0,
         revenue_share_pct: totalRev > 0 ? (p.gross_revenue / totalRev) * 100 : 0,
         cumulative_revenue_pct: totalRev > 0 ? Math.min(100, (runningRev / totalRev) * 100) : 0,
@@ -111,20 +85,31 @@
     });
   });
 
-  let topProduct = $derived(aggregatedProducts[0] ?? null);
-
-  let paretoFocusPct = $derived.by(() => {
+  const topProduct = $derived(aggregatedProducts[0] ?? null);
+  const paretoFocusPct = $derived.by(() => {
     const raw = products[0]?.pareto_focus_pct;
     if (raw === null || raw === undefined) return null;
     const parsed = Number(raw);
     return Number.isFinite(parsed) ? parsed : null;
   });
 
-  let totalUnits = $derived(
-    aggregatedProducts.reduce((sum, p) => sum + (Number(p.units_sold) || 0), 0)
-  );
+  const marginSummary = $derived.by(() => {
+    let rev = 0;
+    let profit = 0;
+    let units = 0;
+    for (const p of aggregatedProducts) {
+      rev += p.gross_revenue;
+      profit += p.gross_profit;
+      units += p.units_sold;
+    }
+    return {
+      units,
+      grossProfit: profit,
+      marginPct: rev > 0 ? (profit / rev) * 100 : 0,
+    };
+  });
 
-  let coreParetoCount = $derived.by(() => {
+  const coreParetoCount = $derived.by(() => {
     if (aggregatedProducts.length === 0 || paretoFocusPct === null) return null;
     const idx = aggregatedProducts.findIndex(
       (p) => Number(p.cumulative_revenue_pct || 0) >= paretoFocusPct
@@ -132,16 +117,7 @@
     return idx === -1 ? aggregatedProducts.length : idx + 1;
   });
 
-  let coreParetoIds = $derived.by(() => {
-    if (coreParetoCount === null) return new Set();
-    return new Set(
-      aggregatedProducts
-        .slice(0, coreParetoCount)
-        .map((p) => `${p.product_id ?? ''}::${p.product_title ?? ''}`)
-    );
-  });
-
-  let filteredProducts = $derived.by(() => {
+  const filteredProducts = $derived.by(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = q
       ? aggregatedProducts.filter(
@@ -155,13 +131,15 @@
       list.sort((a, b) => b.units_sold - a.units_sold || b.gross_revenue - a.gross_revenue);
     } else if (sortBy === 'order_count') {
       list.sort((a, b) => b.order_count - a.order_count || b.gross_revenue - a.gross_revenue);
+    } else if (sortBy === 'gross_profit') {
+      list.sort((a, b) => b.gross_profit - a.gross_profit || b.gross_revenue - a.gross_revenue);
     }
     return list;
   });
 
-  let totalPages = $derived(Math.ceil(filteredProducts.length / pageSize) || 1);
-  let safePage = $derived(Math.min(currentPage, totalPages));
-  let paginatedProducts = $derived.by(() => {
+  const totalPages = $derived(Math.ceil(filteredProducts.length / pageSize) || 1);
+  const safePage = $derived(Math.min(currentPage, totalPages));
+  const paginatedProducts = $derived.by(() => {
     const start = (safePage - 1) * pageSize;
     return filteredProducts.slice(start, start + pageSize);
   });
@@ -176,6 +154,9 @@
         { label: 'order_count', key: 'order_count' },
         { label: 'avg_unit_price', value: (r) => Number(r.avg_unit_price || 0).toFixed(2) },
         { label: 'gross_revenue', value: (r) => Number(r.gross_revenue || 0).toFixed(2) },
+        { label: 'total_cogs', value: (r) => Number(r.total_cogs || 0).toFixed(2) },
+        { label: 'gross_profit', value: (r) => Number(r.gross_profit || 0).toFixed(2) },
+        { label: 'gross_margin_pct', value: (r) => Number(r.gross_margin_pct || 0).toFixed(2) },
         { label: 'revenue_share_pct', value: (r) => Number(r.revenue_share_pct || 0).toFixed(2) },
         { label: 'cumulative_revenue_pct', value: (r) => Number(r.cumulative_revenue_pct || 0).toFixed(2) },
       ],
@@ -183,18 +164,11 @@
     );
   }
 
-  let paretoOption = $derived.by(() => {
+  const paretoOption = $derived.by(() => {
     void isDark;
     const c = readChartColors();
     const chartRows = aggregatedProducts;
-    const titles = chartRows.map(
-      (p) => p.product_title || `SKU #${String(p.product_id ?? '-')}`
-    );
-    const revenues = chartRows.map((p) => Number(p.gross_revenue) || 0);
-    const cumulativePcts = chartRows.map((p) =>
-      Number((Number(p.cumulative_revenue_pct) || 0).toFixed(1))
-    );
-
+    const titles = chartRows.map((p) => p.product_title || `SKU #${String(p.product_id ?? '-')}`);
     return {
       animationDuration: 300,
       textStyle: { fontFamily: 'Urbanist, sans-serif' },
@@ -213,16 +187,14 @@
           },
         },
         formatter: (params) => {
-          const item = params?.[0];
-          if (!item) return '';
-          const row = chartRows[item.dataIndex];
+          const row = chartRows[params?.[0]?.dataIndex];
           if (!row) return '';
           return [
             `<div style="font-weight:600;margin-bottom:4px;">${escapeHtml(row.product_title || 'Unknown Product')}</div>`,
-            `<div>Gross Revenue: ${formatCurrency(row.gross_revenue)}</div>`,
+            `<div>Gross Revenue: ${escapeHtml(formatCurrency(row.gross_revenue))}</div>`,
+            `<div>Gross Profit: ${escapeHtml(formatCurrency(row.gross_profit))} (${row.gross_margin_pct.toFixed(1)}%)</div>`,
             `<div>Revenue Share: ${Number(row.revenue_share_pct || 0).toFixed(1)}%</div>`,
-            `<div>Cumulative Share: ${Number(row.cumulative_revenue_pct || 0).toFixed(1)}%</div>`,
-            `<div>Units Sold: ${(Number(row.units_sold) || 0).toLocaleString()}</div>`,
+            `<div>Units Sold: ${formatNumber(row.units_sold)}</div>`,
           ].join('');
         },
       },
@@ -245,11 +217,7 @@
           name: 'Revenue',
           nameTextStyle: { color: c.faint, fontSize: 11 },
           splitNumber: 4,
-          axisLabel: {
-            color: c.faint,
-            fontSize: 11,
-            formatter: (val) => formatAxisCurrency(val),
-          },
+          axisLabel: { color: c.faint, fontSize: 11, formatter: (val) => formatAxisCurrency(val) },
           splitLine: { lineStyle: { color: c.line, type: 'dashed' } },
         },
         {
@@ -259,11 +227,7 @@
           max: 100,
           interval: 25,
           nameTextStyle: { color: c.faint, fontSize: 11 },
-          axisLabel: {
-            color: c.faint,
-            fontSize: 11,
-            formatter: (val) => `${val}%`,
-          },
+          axisLabel: { color: c.faint, fontSize: 11, formatter: (val) => `${val}%` },
           splitLine: { show: false },
         },
       ],
@@ -272,18 +236,15 @@
           name: 'Gross Revenue',
           type: 'bar',
           yAxisIndex: 0,
-          data: revenues,
+          data: chartRows.map((p) => Number(p.gross_revenue) || 0),
           barMaxWidth: 36,
-          itemStyle: {
-            color: c.primary,
-            borderRadius: [4, 4, 0, 0],
-          },
+          itemStyle: { color: c.primary, borderRadius: [4, 4, 0, 0] },
         },
         {
           name: 'Cumulative %',
           type: 'line',
           yAxisIndex: 1,
-          data: cumulativePcts,
+          data: chartRows.map((p) => Number((Number(p.cumulative_revenue_pct) || 0).toFixed(1))),
           smooth: false,
           showSymbol: chartRows.length <= 24,
           symbol: 'circle',
@@ -309,10 +270,8 @@
         <select
           id="merch-month"
           class="filter-select"
-          bind:value={filters.selectedMonth}
-          onchange={() => {
-            filters.currentPage = 1;
-          }}
+          bind:value={selectedMonth}
+          onchange={() => (currentPage = 1)}
         >
           <option value="all">All Months</option>
           {#each availableMonths as m}
@@ -326,12 +285,11 @@
         <select
           id="merch-sort"
           class="filter-select"
-          bind:value={filters.sortBy}
-          onchange={() => {
-            filters.currentPage = 1;
-          }}
+          bind:value={sortBy}
+          onchange={() => (currentPage = 1)}
         >
           <option value="gross_revenue">Gross Revenue</option>
+          <option value="gross_profit">Gross Profit</option>
           <option value="units_sold">Units Sold</option>
           <option value="order_count">Order Count</option>
         </select>
@@ -342,17 +300,17 @@
   <div class="statbar">
     <MetricCard
       label="Active SKUs"
-      value={aggregatedProducts.length.toLocaleString()}
-      subtext="Catalog items with settled sales"
+      value={formatNumber(aggregatedProducts.length)}
+      subtext="{formatNumber(marginSummary.units)} total units sold"
       badgeText="Catalog"
       badgeType="neutral"
     />
     <MetricCard
-      label="Units Sold"
-      value={totalUnits.toLocaleString()}
-      subtext="Total quantity across settled orders"
-      badgeText={aggregatedProducts.length > 0 ? `${Math.round(totalUnits / aggregatedProducts.length)} avg/SKU` : ''}
-      badgeType="neutral"
+      label="Gross Profit"
+      value={formatCurrency(marginSummary.grossProfit)}
+      subtext="Revenue minus SKU COGS"
+      badgeText="{marginSummary.marginPct.toFixed(1)}% margin"
+      badgeType={marginSummary.marginPct >= 50 ? 'up' : 'neutral'}
     />
     <MetricCard
       label="Top SKU Share"
@@ -363,7 +321,7 @@
     />
     <MetricCard
       label="Core Pareto SKUs"
-      value={coreParetoCount !== null ? coreParetoCount.toLocaleString() : '-'}
+      value={coreParetoCount !== null ? formatNumber(coreParetoCount) : '-'}
       subtext={paretoFocusPct !== null ? `SKUs driving ${paretoFocusPct}% of revenue` : 'No Pareto threshold available'}
       badgeText={paretoFocusPct !== null ? `${paretoFocusPct}% focus` : ''}
       badgeType="neutral"
@@ -373,10 +331,8 @@
   <div class="glass-panel chart-panel">
     <div class="section-head">
       <div>
-        <h2 class="view-title">Revenue Concentration (Pareto)</h2>
-        <p class="view-sub">
-          SKU gross revenue and cumulative share (<code>mart_product_performance.parquet</code>)
-        </p>
+        <h2 class="table-title">Revenue Concentration (Pareto)</h2>
+        <p class="view-sub">SKU gross revenue and cumulative share (<code>mart_product_performance.parquet</code>)</p>
       </div>
     </div>
 
@@ -387,47 +343,36 @@
     {/if}
   </div>
 
-  <div class="glass-panel table-panel">
-    <div class="section-head">
-      <div>
-        <h2 class="view-title">Product Ranking</h2>
-        <p class="view-sub">Ordered by gross revenue across settled line items</p>
-      </div>
-
-      <div class="toolbar-controls">
-        <div class="search-input-wrap">
-          <input
-            type="text"
-            placeholder="Search product title or ID..."
-            bind:value={filters.searchQuery}
-            oninput={() => {
-              filters.currentPage = 1;
-            }}
-            class="search-input"
-          />
-        </div>
-        <button
-          type="button"
-          class="btn"
-          disabled={filteredProducts.length === 0}
-          onclick={exportProductsCsv}
-        >
+  <div class="table-card">
+    <div class="table-header">
+      <h2 class="table-title">Product Ranking & Margin</h2>
+      <div class="table-actions">
+        <input
+          type="text"
+          class="search-input"
+          placeholder="Search product title or ID..."
+          bind:value={searchQuery}
+          oninput={() => (currentPage = 1)}
+        />
+        <button type="button" class="export-btn" disabled={filteredProducts.length === 0} onclick={exportProductsCsv}>
           Export CSV
         </button>
       </div>
     </div>
 
-    <div class="table-container">
+    <div class="table-wrap">
       <table class="data-table">
         <thead>
           <tr>
             <th>Product</th>
             <th class="th-num">Units Sold</th>
             <th class="th-num">Orders</th>
-            <th class="th-num">Avg Unit Price</th>
+            <th class="th-num">Avg Price</th>
             <th class="th-num">Gross Revenue</th>
-            <th class="th-num">Revenue Share</th>
-            <th class="th-num">Cumulative %</th>
+            <th class="th-num">COGS</th>
+            <th class="th-num">Gross Profit</th>
+            <th class="th-num">Margin %</th>
+            <th class="th-num">Share</th>
           </tr>
         </thead>
         <tbody>
@@ -439,108 +384,51 @@
                   <span class="product-id num">#{String(prod.product_id ?? '-')}</span>
                 </div>
               </td>
-              <td class="num-cell num">{(Number(prod.units_sold) || 0).toLocaleString()}</td>
-              <td class="num-cell num">{(Number(prod.order_count) || 0).toLocaleString()}</td>
+              <td class="num-cell num">{formatNumber(prod.units_sold)}</td>
+              <td class="num-cell num">{formatNumber(prod.order_count)}</td>
               <td class="num-cell num">{formatCurrency(prod.avg_unit_price)}</td>
-              <td class="num-cell num font-semibold">{formatCurrency(prod.gross_revenue)}</td>
-              <td class="num-cell num">{Number(prod.revenue_share_pct || 0).toFixed(1)}%</td>
+              <td class="num-cell num">{formatCurrency(prod.gross_revenue)}</td>
+              <td class="num-cell num">{formatCurrency(prod.total_cogs)}</td>
+              <td class="num-cell num font-semibold">{formatCurrency(prod.gross_profit)}</td>
               <td class="num-cell num">
-                <span
-                  class="badge badge--{coreParetoIds.has(`${prod.product_id ?? ''}::${prod.product_title ?? ''}`) ? 'up' : 'neutral'}"
-                >
-                  {Number(prod.cumulative_revenue_pct || 0).toFixed(1)}%
+                <span class="badge badge--{prod.gross_margin_pct >= 55 ? 'up' : 'neutral'}">
+                  {prod.gross_margin_pct.toFixed(1)}%
                 </span>
               </td>
+              <td class="num-cell num">{prod.revenue_share_pct.toFixed(1)}%</td>
             </tr>
           {/each}
           {#if paginatedProducts.length === 0}
             <tr>
-              <td colspan="7" class="empty-state">No matching products found.</td>
+              <td colspan="9" class="empty-state">No products match the active filters.</td>
             </tr>
           {/if}
         </tbody>
       </table>
     </div>
 
-    <div class="pagination-footer">
-      <div class="page-count num">
-        Showing {paginatedProducts.length} of {filteredProducts.length} SKUs
-      </div>
-      <div class="page-controls">
-        <button
-          type="button"
-          class="btn"
-          disabled={safePage <= 1}
-          onclick={() => (filters.currentPage = safePage - 1)}
-        >
-          Previous
-        </button>
-        <span class="page-indicator num">{safePage} / {totalPages}</span>
-        <button
-          type="button"
-          class="btn"
-          disabled={safePage >= totalPages}
-          onclick={() => (filters.currentPage = safePage + 1)}
-        >
-          Next
-        </button>
-      </div>
-    </div>
+    <Pagination
+      currentPage={safePage}
+      {totalPages}
+      totalItems={filteredProducts.length}
+      {pageSize}
+      itemLabel="SKUs"
+      onPageChange={(p) => (currentPage = p)}
+    />
   </div>
 </div>
 
 <style>
-  .view-content {
+  .chart-panel {
     display: flex;
     flex-direction: column;
-    gap: 20px;
-  }
-
-  .chart-panel,
-  .table-panel {
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
-  }
-
-  .section-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 16px;
-  }
-
-  .view-title {
-    font-size: 16px;
-    font-weight: 600;
-    color: var(--text);
+    gap: 12px;
   }
 
   .view-sub {
+    margin: 2px 0 0;
     font-size: 12px;
     color: var(--faint);
-  }
-
-  .search-input-wrap {
-    position: relative;
-  }
-
-  .search-input {
-    background: var(--surface);
-    border: 1px solid var(--line);
-    color: var(--text);
-    padding: 6px 12px;
-    border-radius: var(--r-xs);
-    font-family: var(--font);
-    font-size: 12.5px;
-    outline: none;
-    width: 240px;
-    transition: border-color 0.15s ease;
-  }
-
-  .search-input:focus {
-    border-color: var(--primary);
   }
 
   .product-cell {
@@ -551,51 +439,10 @@
 
   .product-title {
     font-weight: 500;
-    color: var(--text);
   }
 
   .product-id {
-    font-size: 11.5px;
-    color: var(--faint);
-  }
-
-  .th-num,
-  .num-cell {
-    text-align: right;
-  }
-
-  .font-semibold {
-    font-weight: 600;
-  }
-
-  .pagination-footer {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding-top: 12px;
-    border-top: 1px solid var(--line);
-  }
-
-  .page-count {
-    font-size: 12px;
-    color: var(--faint);
-  }
-
-  .page-controls {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }
-
-  .page-indicator {
-    font-size: 12.5px;
-    font-weight: 600;
-    color: var(--muted);
-  }
-
-  .empty-state {
-    text-align: center;
-    padding: 24px;
+    font-size: 11px;
     color: var(--faint);
   }
 </style>

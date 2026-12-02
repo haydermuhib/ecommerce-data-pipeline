@@ -160,3 +160,15 @@ def test_simulator_weights_snow_states_winter_and_retail_hours(sample_variants):
 
     assert (winter_orders / 5) > (summer_orders / 4)
     assert afternoon_evening > overnight * 3
+
+
+def test_simulate_daily_orders_at_0600_utc_spans_trailing_24h():
+    variants = [{"variant_id": 1, "price": "50.00"}]
+    ref = datetime.datetime(2025, 1, 15, 6, 0, 0, tzinfo=datetime.timezone.utc)
+    orders = simulate_daily_orders(variants, num_orders=40, seed=7, reference_now=ref)
+    hours = {datetime.datetime.fromisoformat(o["order"]["created_at"]).hour for o in orders}
+    assert len(hours) >= 8
+    for o in orders:
+        ts = datetime.datetime.fromisoformat(o["order"]["created_at"])
+        assert (ref - datetime.timedelta(hours=24)) <= ts <= ref
+

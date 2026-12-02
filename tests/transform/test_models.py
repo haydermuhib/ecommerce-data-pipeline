@@ -570,3 +570,40 @@ def test_analyst_email_masking_fallback_for_invalid_emails(tmp_path):
     assert analyst_orders == [(301, "***"), (302, "***")]
     assert analyst_customers == [(11, "***"), (12, "***")]
     assert admin_orders == [(301, "no-at-sign"), (302, "@example.com")]
+
+
+def test_multi_source_margin_roas_funnel_and_null_customer_grain(sample_orders_json, tmp_path):
+    output_dir = tmp_path / "marts"
+    build_analytical_marts(raw_json_path=sample_orders_json, output_dir=str(output_dir))
+
+    con = duckdb.connect()
+    overview = con.execute(
+        f"SELECT gross_revenue, total_cogs, gross_profit, gross_margin_pct, ad_spend, roas, sessions, conversion_rate_pct "
+        f"FROM read_parquet('{output_dir / 'shared' / 'mart_commercial_overview.parquet'}') "
+        f"WHERE gross_revenue > 0"
+    ).fetchall()
+    products = con.execute(
+        f"SELECT gross_revenue, unit_cost, total_cogs, gross_profit, gross_margin_pct "
+        f"FROM read_parquet('{output_dir / 'shared' / 'mart_product_performance.parquet'}')"
+    ).fetchall()
+    channels = con.execute(
+        f"SELECT DISTINCT channel FROM read_parquet('{output_dir / 'shared' / 'mart_marketing_channels.parquet'}') ORDER BY channel"
+    ).fetchall()
+    con.close()
+
+    assert len(overview) == 3
+    for rev, cogs, profit, margin_pct, spend, roas, sessions, cvr in overview:
+        assert cogs > 0
+        assert round(rev - cogs, 2) == profit
+        assert 40.0 <= margin_pct <= 70.0
+        assert spend > 0 and roas > 0
+        assert sessions > 0 and cvr > 0
+
+    assert len(products) == 3
+    for rev, unit_cost, total_cogs, profit, margin_pct in products:
+        assert unit_cost > 0 and total_cogs > 0
+        assert round(rev - total_cogs, 2) == profit
+        assert 40.0 <= margin_pct <= 70.0
+
+    assert [c[0] for c in channels] == ["Google Search", "Google Shopping", "Meta Ads", "TikTok Ads"]
+

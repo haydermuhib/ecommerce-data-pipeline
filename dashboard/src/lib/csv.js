@@ -4,13 +4,21 @@
 function escapeCsvCell(value) {
   if (value === null || value === undefined) return '';
   let str = String(value);
-  if (/^[=+\-@\t\r]/.test(str) && !/^-\d+(\.\d+)?$/.test(str)) {
+  if (/^\s*[=+\-@\t\r]/.test(str) && !/^\s*-\d+(\.\d+)?$/.test(str)) {
     str = `'${str}`;
   }
   if (/[",\n\r]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }
   return str;
+}
+
+function sanitizeFilename(filename) {
+  const cleaned = String(filename || 'export.csv')
+    .replace(/[\\/:*?"<>|\x00-\x1f]/g, '_')
+    .trim();
+  if (!cleaned) return 'export.csv';
+  return cleaned.toLowerCase().endsWith('.csv') ? cleaned : `${cleaned}.csv`;
 }
 
 /**
@@ -31,7 +39,7 @@ export function downloadCsv(filename, columns, rows) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = filename;
+  link.download = sanitizeFilename(filename);
   link.style.display = 'none';
   document.body.appendChild(link);
   link.click();

@@ -30,5 +30,6 @@ dashboard/dist/
 .vscode/
 .idea/
 
-# Local git worktrees
+# Local git worktrees & Wrangler cache
 .worktrees/
+.wrangler/

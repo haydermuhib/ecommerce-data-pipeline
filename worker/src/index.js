@@ -6,6 +6,7 @@ const SHARED_FILES = new Set([
   'mart_product_performance.parquet',
   'mart_fulfillment_sla.parquet',
   'mart_regional_sales.parquet',
+  'mart_marketing_channels.parquet',
 ]);
 
 const ROLE_SCOPED_FILES = new Set([

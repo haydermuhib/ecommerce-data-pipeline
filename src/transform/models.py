@@ -4,7 +4,13 @@ import os
 from typing import Any
 import duckdb
 
+from src.ingestion.external_sources import ensure_external_sources
 from src.transform.config import AnalyticsConfig, load_analytics_config
+
+
+def _sql_quote(value: str) -> str:
+    """Escape single quotes for safe DuckDB SQL string literals."""
+    return value.replace("'", "''")
 
 
 PSEUDONYM_FIRST_NAMES = [
@@ -35,11 +41,14 @@ def build_analytical_marts(
     raw_json_path: str = "data/raw/shopify_orders.json",
     output_dir: str = "data/marts",
     config: AnalyticsConfig | None = None,
+    cogs_path: str | None = None,
+    ad_spend_path: str | None = None,
+    funnel_path: str | None = None,
 ) -> dict[str, Any]:
-    """Transform raw Shopify orders JSON into tiered Kimball Parquet marts.
+    """Transform raw Shopify orders and external sources into tiered Kimball Parquet marts.
 
     Exports three governance tiers under output_dir:
-    - shared/: pre-aggregated commercial, cohort, product, SLA, and regional marts
+    - shared/: pre-aggregated commercial, cohort, product, SLA, regional, and marketing marts
     - analyst/: row-level fact and customer tables with masked emails
     - admin/: full unmasked fact and customer tables
 
@@ -47,18 +56,33 @@ def build_analytical_marts(
         raw_json_path: Path to the cached raw Shopify orders JSON file.
         output_dir: Root directory to save tiered Parquet subdirectories.
         config: Analytical thresholds and RFM parameters. Loaded from env if omitted.
+        cogs_path: Optional path to product_cogs.json (auto-generated if absent).
+        ad_spend_path: Optional path to ad_spend_daily.json (auto-generated if absent).
+        funnel_path: Optional path to web_funnel_daily.json (auto-generated if absent).
 
     Returns:
         Summary metrics dictionary including total_orders count.
     """
     cfg = config or load_analytics_config()
     top_cutoff = max(2, cfg.rfm_quantiles - 1)
+    ext_paths = ensure_external_sources(
+        raw_orders_path=raw_json_path,
+        cogs_path=cogs_path,
+        ad_spend_path=ad_spend_path,
+        funnel_path=funnel_path,
+    )
 
     shared_dir = os.path.join(output_dir, "shared")
     analyst_dir = os.path.join(output_dir, "analyst")
     admin_dir = os.path.join(output_dir, "admin")
     for tier_dir in (shared_dir, analyst_dir, admin_dir):
         os.makedirs(tier_dir, exist_ok=True)
+
+    q_orders_path = _sql_quote(raw_json_path)
+    q_cogs_path = _sql_quote(ext_paths["cogs_path"])
+    q_ads_path = _sql_quote(ext_paths["ad_spend_path"])
+    q_funnel_path = _sql_quote(ext_paths["funnel_path"])
+    q_shared_dir = _sql_quote(shared_dir)
 
     con = duckdb.connect(database=":memory:")
 
@@ -89,7 +113,7 @@ def build_analytical_marts(
                 COALESCE(NULLIF(trim(json_extract_string(shipping_address, '$.province_code')), ''), '--') AS province_code,
                 COALESCE(line_items, []::JSON[]) AS line_items
             FROM read_json(
-                '{raw_json_path}',
+                '{q_orders_path}',
                 columns={{
                     'id': 'BIGINT',
                     'created_at': 'VARCHAR',
@@ -107,7 +131,7 @@ def build_analytical_marts(
         """)
 
         con.execute("""
-            CREATE OR REPLACE TABLE stg_order_items AS
+            CREATE OR REPLACE TEMPORARY TABLE stg_order_items AS
             WITH unnested_items AS (
                 SELECT
                     order_id,
@@ -131,7 +155,7 @@ def build_analytical_marts(
         """)
 
         con.execute("""
-            CREATE OR REPLACE TABLE stg_orders AS
+            CREATE OR REPLACE TEMPORARY TABLE stg_orders AS
             WITH item_counts AS (
                 SELECT
                     order_id,
@@ -165,6 +189,57 @@ def build_analytical_marts(
         """)
 
         con.execute(f"""
+            CREATE OR REPLACE TEMPORARY TABLE stg_product_cogs AS
+            SELECT
+                CAST(product_id AS BIGINT) AS product_id,
+                CAST(unit_cost AS DOUBLE) AS unit_cost
+            FROM read_json(
+                '{q_cogs_path}',
+                columns={{'product_id': 'BIGINT', 'unit_cost': 'DOUBLE'}}
+            );
+        """)
+
+        con.execute(f"""
+            CREATE OR REPLACE TEMPORARY TABLE stg_ad_spend_daily AS
+            SELECT
+                CAST(date AS DATE) AS spend_date,
+                channel,
+                CAST(spend AS DOUBLE) AS spend,
+                CAST(impressions AS BIGINT) AS impressions,
+                CAST(clicks AS BIGINT) AS clicks
+            FROM read_json(
+                '{q_ads_path}',
+                columns={{
+                    'date': 'VARCHAR',
+                    'channel': 'VARCHAR',
+                    'spend': 'DOUBLE',
+                    'impressions': 'BIGINT',
+                    'clicks': 'BIGINT'
+                }}
+            );
+        """)
+
+        con.execute(f"""
+            CREATE OR REPLACE TEMPORARY TABLE stg_web_funnel_daily AS
+            SELECT
+                CAST(date AS DATE) AS funnel_date,
+                CAST(sessions AS BIGINT) AS sessions,
+                CAST(product_views AS BIGINT) AS product_views,
+                CAST(add_to_carts AS BIGINT) AS add_to_carts,
+                CAST(checkouts_initiated AS BIGINT) AS checkouts_initiated
+            FROM read_json(
+                '{q_funnel_path}',
+                columns={{
+                    'date': 'VARCHAR',
+                    'sessions': 'BIGINT',
+                    'product_views': 'BIGINT',
+                    'add_to_carts': 'BIGINT',
+                    'checkouts_initiated': 'BIGINT'
+                }}
+            );
+        """)
+
+        con.execute(f"""
             CREATE OR REPLACE TEMPORARY TABLE dim_customers_base AS
             WITH customer_agg AS (
                 SELECT
@@ -176,6 +251,7 @@ def build_analytical_marts(
                     COUNT(order_id) AS lifetime_orders,
                     SUM(CASE WHEN financial_status = 'paid' THEN total_amount ELSE 0.0 END) AS lifetime_spend
                 FROM stg_orders
+                WHERE customer_id IS NOT NULL
                 GROUP BY customer_id, customer_email
             ),
             customer_rfm_base AS (
@@ -225,6 +301,7 @@ def build_analytical_marts(
             (admin_dir, "s.customer_email"),
             (analyst_dir, f"{MASKED_EMAIL_SQL} AS customer_email"),
         ):
+            q_tier_dir = _sql_quote(tier_dir)
             con.execute(f"""
                 COPY (
                     SELECT
@@ -242,7 +319,7 @@ def build_analytical_marts(
                         s.item_count
                     FROM stg_orders s
                     ORDER BY s.order_timestamp, s.order_id
-                ) TO '{tier_dir}/fct_orders.parquet' (FORMAT PARQUET);
+                ) TO '{q_tier_dir}/fct_orders.parquet' (FORMAT PARQUET);
             """)
 
             con.execute(f"""
@@ -262,7 +339,7 @@ def build_analytical_marts(
                         s.rfm_segment
                     FROM dim_customers_base s
                     ORDER BY s.customer_id
-                ) TO '{tier_dir}/dim_customers.parquet' (FORMAT PARQUET);
+                ) TO '{q_tier_dir}/dim_customers.parquet' (FORMAT PARQUET);
             """)
 
         # Shared tier: aggregated marts accessible across viewer, analyst, and admin
@@ -273,6 +350,7 @@ def build_analytical_marts(
                         customer_id,
                         strftime(MIN(order_timestamp), '%Y-%m') AS cohort_month
                     FROM stg_orders
+                    WHERE customer_id IS NOT NULL
                     GROUP BY customer_id
                 ),
                 order_activities AS (
@@ -299,40 +377,96 @@ def build_analytical_marts(
                 JOIN cohort_sizes s ON a.cohort_month = s.cohort_month
                 GROUP BY a.cohort_month, s.cohort_size, a.month_number
                 ORDER BY a.cohort_month, a.month_number
-            ) TO '{shared_dir}/mart_cohort_retention.parquet' (FORMAT PARQUET);
+            ) TO '{q_shared_dir}/mart_cohort_retention.parquet' (FORMAT PARQUET);
         """)
 
         con.execute(f"""
             COPY (
+                WITH daily_orders AS (
+                    SELECT
+                        CAST(order_timestamp AS DATE) AS order_date,
+                        COUNT(order_id) AS total_orders,
+                        SUM(CASE WHEN financial_status = 'paid' THEN 1 ELSE 0 END) AS paid_orders,
+                        SUM(CASE WHEN financial_status = 'partially_refunded' THEN 1 ELSE 0 END) AS partially_refunded_orders,
+                        SUM(CASE WHEN financial_status = 'refunded' THEN 1 ELSE 0 END) AS refunded_orders,
+                        ROUND(SUM(CASE WHEN financial_status = 'paid' THEN total_amount ELSE 0.0 END), 2) AS gross_revenue,
+                        ROUND(AVG(CASE WHEN financial_status = 'paid' THEN total_amount ELSE NULL END), 2) AS average_order_value
+                    FROM stg_orders
+                    GROUP BY CAST(order_timestamp AS DATE)
+                ),
+                daily_cogs AS (
+                    SELECT
+                        CAST(o.order_timestamp AS DATE) AS order_date,
+                        ROUND(SUM(COALESCE(c.unit_cost, i.unit_price * 0.40) * i.quantity), 2) AS total_cogs
+                    FROM stg_order_items i
+                    JOIN stg_orders o ON i.order_id = o.order_id
+                    LEFT JOIN stg_product_cogs c ON i.product_id = c.product_id
+                    WHERE i.financial_status = 'paid'
+                    GROUP BY CAST(o.order_timestamp AS DATE)
+                ),
+                daily_new_customers AS (
+                    SELECT
+                        CAST(first_order_date AS DATE) AS order_date,
+                        COUNT(DISTINCT customer_id) AS new_customers
+                    FROM dim_customers_base
+                    GROUP BY CAST(first_order_date AS DATE)
+                ),
+                daily_ad_spend AS (
+                    SELECT
+                        spend_date AS order_date,
+                        ROUND(SUM(spend), 2) AS ad_spend
+                    FROM stg_ad_spend_daily
+                    GROUP BY spend_date
+                )
                 SELECT
-                    CAST(order_timestamp AS DATE) AS order_date,
-                    COUNT(order_id) AS total_orders,
-                    SUM(CASE WHEN financial_status = 'paid' THEN 1 ELSE 0 END) AS paid_orders,
-                    SUM(CASE WHEN financial_status = 'partially_refunded' THEN 1 ELSE 0 END) AS partially_refunded_orders,
-                    SUM(CASE WHEN financial_status = 'refunded' THEN 1 ELSE 0 END) AS refunded_orders,
-                    ROUND(SUM(CASE WHEN financial_status = 'paid' THEN total_amount ELSE 0.0 END), 2) AS gross_revenue,
-                    ROUND(AVG(CASE WHEN financial_status = 'paid' THEN total_amount ELSE NULL END), 2) AS average_order_value,
-                    CAST({cfg.trailing_growth_days} AS INTEGER) AS trailing_window_days
-                FROM stg_orders
-                GROUP BY CAST(order_timestamp AS DATE)
-                ORDER BY order_date
-            ) TO '{shared_dir}/mart_commercial_overview.parquet' (FORMAT PARQUET);
+                    d.order_date,
+                    d.total_orders,
+                    d.paid_orders,
+                    d.partially_refunded_orders,
+                    d.refunded_orders,
+                    d.gross_revenue,
+                    d.average_order_value,
+                    CAST({cfg.trailing_growth_days} AS INTEGER) AS trailing_window_days,
+                    COALESCE(cg.total_cogs, 0.0) AS total_cogs,
+                    ROUND(d.gross_revenue - COALESCE(cg.total_cogs, 0.0), 2) AS gross_profit,
+                    ROUND(100.0 * (d.gross_revenue - COALESCE(cg.total_cogs, 0.0)) / NULLIF(d.gross_revenue, 0), 2) AS gross_margin_pct,
+                    COALESCE(ad.ad_spend, 0.0) AS ad_spend,
+                    ROUND(d.gross_revenue / NULLIF(ad.ad_spend, 0), 2) AS roas,
+                    COALESCE(nc.new_customers, 0) AS new_customers,
+                    ROUND(ad.ad_spend / NULLIF(nc.new_customers, 0), 2) AS cac,
+                    COALESCE(fn.sessions, 0) AS sessions,
+                    COALESCE(fn.product_views, 0) AS product_views,
+                    COALESCE(fn.add_to_carts, 0) AS add_to_carts,
+                    COALESCE(fn.checkouts_initiated, 0) AS checkouts_initiated,
+                    ROUND(100.0 * d.total_orders / NULLIF(fn.sessions, 0), 2) AS conversion_rate_pct,
+                    ROUND(100.0 * fn.add_to_carts / NULLIF(fn.sessions, 0), 2) AS add_to_cart_rate_pct,
+                    ROUND(100.0 * GREATEST(0, fn.add_to_carts - d.total_orders) / NULLIF(fn.add_to_carts, 0), 2) AS cart_abandonment_pct
+                FROM daily_orders d
+                LEFT JOIN daily_cogs cg ON d.order_date = cg.order_date
+                LEFT JOIN daily_new_customers nc ON d.order_date = nc.order_date
+                LEFT JOIN daily_ad_spend ad ON d.order_date = ad.order_date
+                LEFT JOIN stg_web_funnel_daily fn ON d.order_date = fn.funnel_date
+                ORDER BY d.order_date
+            ) TO '{q_shared_dir}/mart_commercial_overview.parquet' (FORMAT PARQUET);
         """)
 
         con.execute(f"""
             COPY (
                 WITH product_agg AS (
                     SELECT
-                        order_month,
-                        product_id,
-                        product_title,
-                        CAST(SUM(quantity) AS BIGINT) AS units_sold,
-                        COUNT(DISTINCT order_id) AS order_count,
-                        ROUND(SUM(unit_price * quantity), 2) AS gross_revenue,
-                        ROUND(SUM(unit_price * quantity) / NULLIF(SUM(quantity), 0), 2) AS avg_unit_price
-                    FROM stg_order_items
-                    WHERE financial_status = 'paid'
-                    GROUP BY order_month, product_id, product_title
+                        i.order_month,
+                        i.product_id,
+                        i.product_title,
+                        CAST(SUM(i.quantity) AS BIGINT) AS units_sold,
+                        COUNT(DISTINCT i.order_id) AS order_count,
+                        ROUND(SUM(i.unit_price * i.quantity), 2) AS gross_revenue,
+                        ROUND(SUM(i.unit_price * i.quantity) / NULLIF(SUM(i.quantity), 0), 2) AS avg_unit_price,
+                        ROUND(COALESCE(MAX(c.unit_cost), AVG(i.unit_price) * 0.40), 2) AS unit_cost,
+                        ROUND(SUM(COALESCE(c.unit_cost, i.unit_price * 0.40) * i.quantity), 2) AS total_cogs
+                    FROM stg_order_items i
+                    LEFT JOIN stg_product_cogs c ON i.product_id = c.product_id
+                    WHERE i.financial_status = 'paid'
+                    GROUP BY i.order_month, i.product_id, i.product_title
                 )
                 SELECT
                     order_month,
@@ -351,10 +485,30 @@ def build_analytical_marts(
                         ) / NULLIF(SUM(gross_revenue) OVER (PARTITION BY order_month), 0),
                         2
                     ) AS cumulative_revenue_pct,
-                    CAST({cfg.pareto_focus_pct} AS INTEGER) AS pareto_focus_pct
+                    CAST({cfg.pareto_focus_pct} AS INTEGER) AS pareto_focus_pct,
+                    unit_cost,
+                    total_cogs,
+                    ROUND(gross_revenue - total_cogs, 2) AS gross_profit,
+                    ROUND(100.0 * (gross_revenue - total_cogs) / NULLIF(gross_revenue, 0), 2) AS gross_margin_pct
                 FROM product_agg
                 ORDER BY order_month ASC, gross_revenue DESC, units_sold DESC, product_id ASC, product_title ASC
-            ) TO '{shared_dir}/mart_product_performance.parquet' (FORMAT PARQUET);
+            ) TO '{q_shared_dir}/mart_product_performance.parquet' (FORMAT PARQUET);
+        """)
+
+        con.execute(f"""
+            COPY (
+                SELECT
+                    spend_date,
+                    strftime(spend_date, '%Y-%m') AS spend_month,
+                    channel,
+                    ROUND(spend, 2) AS spend,
+                    impressions,
+                    clicks,
+                    ROUND(spend / NULLIF(clicks, 0), 2) AS cpc,
+                    ROUND(100.0 * clicks / NULLIF(impressions, 0), 2) AS ctr_pct
+                FROM stg_ad_spend_daily
+                ORDER BY spend_date ASC, channel ASC
+            ) TO '{q_shared_dir}/mart_marketing_channels.parquet' (FORMAT PARQUET);
         """)
 
         con.execute(f"""
@@ -370,7 +524,7 @@ def build_analytical_marts(
                 WHERE transit_days IS NOT NULL
                 GROUP BY order_month, transit_days
                 ORDER BY order_month ASC, transit_days ASC
-            ) TO '{shared_dir}/mart_fulfillment_sla.parquet' (FORMAT PARQUET);
+            ) TO '{q_shared_dir}/mart_fulfillment_sla.parquet' (FORMAT PARQUET);
         """)
 
         con.execute(f"""
@@ -389,7 +543,7 @@ def build_analytical_marts(
                 FROM stg_orders
                 GROUP BY order_month, province, province_code
                 ORDER BY order_month ASC, gross_revenue DESC, total_orders DESC, province ASC, province_code ASC
-            ) TO '{shared_dir}/mart_regional_sales.parquet' (FORMAT PARQUET);
+            ) TO '{q_shared_dir}/mart_regional_sales.parquet' (FORMAT PARQUET);
         """)
 
         total_orders = con.execute("SELECT COUNT(*) FROM stg_orders").fetchone()[0]

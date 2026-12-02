@@ -2,40 +2,23 @@
   import MetricCard from '../components/MetricCard.svelte';
   import RevenueChart from '../components/RevenueChart.svelte';
   import HealthDonut from '../components/HealthDonut.svelte';
+  import GrowthFunnelPanel from '../components/GrowthFunnelPanel.svelte';
+  import { formatCurrency, formatDate, toDate } from '../format.js';
 
   let {
     metrics = {},
     commercialDaily = [],
+    marketingChannels = [],
     recentOrders = [],
     role = 'viewer',
     isDark = true,
-    filters = $bindable({ selectedPeriod: 'all' }),
   } = $props();
 
-  let selectedPeriod = $derived(filters.selectedPeriod ?? 'all');
-
-  function formatCurrency(val) {
-    return '$' + Number(val || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  }
+  let selectedPeriod = $state('all');
 
   function toIsoDate(val) {
-    if (val === null || val === undefined || val === '') return '';
-    if (typeof val === 'number' || typeof val === 'bigint' || /^\d+$/.test(String(val))) {
-      const n = Number(val);
-      const ms = Math.abs(n) > 1e13 ? n / 1000 : n;
-      const d = new Date(ms);
-      if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
-    }
-    if (val instanceof Date && !Number.isNaN(val.getTime())) {
-      return val.toISOString().slice(0, 10);
-    }
-    return String(val).slice(0, 10);
-  }
-
-  function formatDate(isoStr) {
-    if (!isoStr) return '-';
-    const d = new Date(isoStr);
-    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+    const d = toDate(val);
+    return d ? d.toISOString().slice(0, 10) : String(val ?? '').slice(0, 10);
   }
 
   function statusBadge(status) {
@@ -53,10 +36,25 @@
     return Array.from(months).sort((a, b) => b.localeCompare(a));
   });
 
+  function filterByCalendarDays(rows, days, offsetDays = 0) {
+    let maxMs = -Infinity;
+    for (const row of rows) {
+      const ms = toDate(row.order_date)?.getTime();
+      if (ms !== undefined && ms > maxMs) maxMs = ms;
+    }
+    if (!Number.isFinite(maxMs)) return [];
+    const upper = maxMs - offsetDays * 86_400_000;
+    const lower = maxMs - (days + offsetDays) * 86_400_000;
+    return rows.filter((row) => {
+      const ms = toDate(row.order_date)?.getTime();
+      return ms !== undefined && ms > lower && ms <= upper;
+    });
+  }
+
   let filteredDaily = $derived.by(() => {
     if (selectedPeriod === 'all') return commercialDaily;
-    if (selectedPeriod === '30d') return commercialDaily.slice(-30);
-    if (selectedPeriod === '60d') return commercialDaily.slice(-60);
+    if (selectedPeriod === '30d') return filterByCalendarDays(commercialDaily, 30);
+    if (selectedPeriod === '60d') return filterByCalendarDays(commercialDaily, 60);
     return commercialDaily.filter((row) => toIsoDate(row.order_date).startsWith(selectedPeriod));
   });
 
@@ -96,9 +94,9 @@
     if (selectedPeriod === '30d' || selectedPeriod === '60d') {
       const win = selectedPeriod === '30d' ? 30 : 60;
       growthWindowLabel = `prior ${win}d`;
-      if (commercialDaily.length >= win * 2) {
-        const priorSlice = commercialDaily.slice(-win * 2, -win);
-        const priorRev = priorSlice.reduce((s, r) => s + (Number(r.gross_revenue) || 0), 0);
+      const priorRows = filterByCalendarDays(commercialDaily, win, win);
+      if (priorRows.length > 0) {
+        const priorRev = priorRows.reduce((s, r) => s + (Number(r.gross_revenue) || 0), 0);
         if (priorRev > 0) {
           revenueGrowthPct = Number((((grossRevenue - priorRev) / priorRev) * 100).toFixed(1));
         }
@@ -154,7 +152,7 @@
     <div class="toolbar-controls">
       <label class="filter-field" for="overview-period">
         <span class="filter-label">Period</span>
-        <select id="overview-period" class="filter-select" bind:value={filters.selectedPeriod}>
+        <select id="overview-period" class="filter-select" bind:value={selectedPeriod}>
           <option value="all">All Time</option>
           <option value="30d">Last 30 Days</option>
           <option value="60d">Last 60 Days</option>
@@ -215,6 +213,9 @@
       />
     </div>
   </div>
+
+  <!-- Unit Economics, Paid Media & Storefront Funnel -->
+  <GrowthFunnelPanel dailyRows={filteredDaily} {marketingChannels} {selectedPeriod} {isDark} />
 
   <!-- Recent Orders Table Preview -->
   {#if canViewTransactions}
