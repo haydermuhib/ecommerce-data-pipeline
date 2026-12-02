@@ -275,7 +275,7 @@
     {#if cohortScopedCustomers.length === 0}
       <div class="empty-state">No customers match the selected acquisition cohort.</div>
     {:else}
-      <EChart option={rfmOption} height="260px" {isDark} />
+      <EChart option={rfmOption} height="320px" {isDark} />
     {/if}
   </div>
 
