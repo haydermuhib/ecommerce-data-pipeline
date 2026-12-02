@@ -29,10 +29,20 @@ def _stable_seed(*parts: Any) -> int:
 
 
 def _extract_order_date(order: dict[str, Any]) -> str | None:
+    """Extract the UTC calendar date (YYYY-MM-DD) matching DuckDB TIMESTAMPTZ->DATE."""
     raw_ts = order.get("processed_at") or order.get("created_at")
     if not raw_ts:
         return None
-    return str(raw_ts)[:10]
+    text = str(raw_ts).strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.datetime.fromisoformat(text)
+    except ValueError:
+        return text[:10]
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt.astimezone(datetime.timezone.utc).date().isoformat()
 
 
 def _write_json(path: str, payload: list[dict[str, Any]]) -> None:

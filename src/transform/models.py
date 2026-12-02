@@ -417,36 +417,44 @@ def build_analytical_marts(
                         ROUND(SUM(spend), 2) AS ad_spend
                     FROM stg_ad_spend_daily
                     GROUP BY spend_date
+                ),
+                all_dates AS (
+                    SELECT order_date FROM daily_orders
+                    UNION
+                    SELECT order_date FROM daily_ad_spend
+                    UNION
+                    SELECT funnel_date AS order_date FROM stg_web_funnel_daily
                 )
                 SELECT
-                    d.order_date,
-                    d.total_orders,
-                    d.paid_orders,
-                    d.partially_refunded_orders,
-                    d.refunded_orders,
-                    d.gross_revenue,
+                    dt.order_date,
+                    COALESCE(d.total_orders, 0) AS total_orders,
+                    COALESCE(d.paid_orders, 0) AS paid_orders,
+                    COALESCE(d.partially_refunded_orders, 0) AS partially_refunded_orders,
+                    COALESCE(d.refunded_orders, 0) AS refunded_orders,
+                    COALESCE(d.gross_revenue, 0.0) AS gross_revenue,
                     d.average_order_value,
                     CAST({cfg.trailing_growth_days} AS INTEGER) AS trailing_window_days,
                     COALESCE(cg.total_cogs, 0.0) AS total_cogs,
-                    ROUND(d.gross_revenue - COALESCE(cg.total_cogs, 0.0), 2) AS gross_profit,
-                    ROUND(100.0 * (d.gross_revenue - COALESCE(cg.total_cogs, 0.0)) / NULLIF(d.gross_revenue, 0), 2) AS gross_margin_pct,
+                    ROUND(COALESCE(d.gross_revenue, 0.0) - COALESCE(cg.total_cogs, 0.0), 2) AS gross_profit,
+                    ROUND(100.0 * (COALESCE(d.gross_revenue, 0.0) - COALESCE(cg.total_cogs, 0.0)) / NULLIF(COALESCE(d.gross_revenue, 0.0), 0), 2) AS gross_margin_pct,
                     COALESCE(ad.ad_spend, 0.0) AS ad_spend,
-                    ROUND(d.gross_revenue / NULLIF(ad.ad_spend, 0), 2) AS roas,
+                    ROUND(COALESCE(d.gross_revenue, 0.0) / NULLIF(ad.ad_spend, 0), 2) AS roas,
                     COALESCE(nc.new_customers, 0) AS new_customers,
                     ROUND(ad.ad_spend / NULLIF(nc.new_customers, 0), 2) AS cac,
                     COALESCE(fn.sessions, 0) AS sessions,
                     COALESCE(fn.product_views, 0) AS product_views,
                     COALESCE(fn.add_to_carts, 0) AS add_to_carts,
                     COALESCE(fn.checkouts_initiated, 0) AS checkouts_initiated,
-                    ROUND(100.0 * d.total_orders / NULLIF(fn.sessions, 0), 2) AS conversion_rate_pct,
+                    ROUND(100.0 * COALESCE(d.total_orders, 0) / NULLIF(fn.sessions, 0), 2) AS conversion_rate_pct,
                     ROUND(100.0 * fn.add_to_carts / NULLIF(fn.sessions, 0), 2) AS add_to_cart_rate_pct,
-                    ROUND(100.0 * GREATEST(0, fn.add_to_carts - d.total_orders) / NULLIF(fn.add_to_carts, 0), 2) AS cart_abandonment_pct
-                FROM daily_orders d
-                LEFT JOIN daily_cogs cg ON d.order_date = cg.order_date
-                LEFT JOIN daily_new_customers nc ON d.order_date = nc.order_date
-                LEFT JOIN daily_ad_spend ad ON d.order_date = ad.order_date
-                LEFT JOIN stg_web_funnel_daily fn ON d.order_date = fn.funnel_date
-                ORDER BY d.order_date
+                    ROUND(100.0 * GREATEST(0, fn.add_to_carts - COALESCE(d.total_orders, 0)) / NULLIF(fn.add_to_carts, 0), 2) AS cart_abandonment_pct
+                FROM all_dates dt
+                LEFT JOIN daily_orders d ON dt.order_date = d.order_date
+                LEFT JOIN daily_cogs cg ON dt.order_date = cg.order_date
+                LEFT JOIN daily_new_customers nc ON dt.order_date = nc.order_date
+                LEFT JOIN daily_ad_spend ad ON dt.order_date = ad.order_date
+                LEFT JOIN stg_web_funnel_daily fn ON dt.order_date = fn.funnel_date
+                ORDER BY dt.order_date
             ) TO '{q_shared_dir}/mart_commercial_overview.parquet' (FORMAT PARQUET);
         """)
 

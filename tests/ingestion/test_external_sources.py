@@ -64,3 +64,19 @@ def test_ensure_external_sources_creates_missing_files(tmp_path):
     assert (tmp_path / "ad_spend_daily.json").exists()
     assert (tmp_path / "web_funnel_daily.json").exists()
     assert paths["cogs_path"].endswith("product_cogs.json")
+
+
+def test_external_sources_convert_offset_timestamps_to_utc_date():
+    offset_orders = [
+        {
+            "id": 10,
+            "created_at": "2026-09-14T22:15:00-04:00",
+            "total_price": "100.00",
+            "financial_status": "paid",
+            "line_items": [],
+        }
+    ]
+    ads = build_ad_spend_daily(offset_orders)
+    funnel = build_web_funnel_daily(offset_orders)
+    assert {r["date"] for r in ads} == {"2026-09-15"}
+    assert [r["date"] for r in funnel] == ["2026-09-15"]
