@@ -1,5 +1,6 @@
 <script>
   import Pagination from './Pagination.svelte';
+  import { viewFilters } from '../filterStore.svelte.js';
   import { formatCurrency, formatNumber } from '../format.js';
 
   let {
@@ -8,9 +9,10 @@
     onClose,
   } = $props();
 
-  let selectedMonthNum = $state('all');
-  let drillSearch = $state('');
-  let drillPage = $state(1);
+  const drillFilters = viewFilters.cohortDrilldown;
+  let selectedMonthNum = $derived(drillFilters.selectedMonthNum);
+  let drillSearch = $derived(drillFilters.drillSearch);
+  let drillPage = $derived(drillFilters.drillPage);
   const drillPageSize = 8;
 
   function toMonthIndex(ym) {
@@ -130,13 +132,13 @@
         type="text"
         class="search-input"
         placeholder="Filter customer ID or email..."
-        bind:value={drillSearch}
-        oninput={() => (drillPage = 1)}
+        bind:value={drillFilters.drillSearch}
+        oninput={() => (drillFilters.drillPage = 1)}
       />
       <select
         class="filter-select"
-        bind:value={selectedMonthNum}
-        onchange={() => (drillPage = 1)}
+        bind:value={drillFilters.selectedMonthNum}
+        onchange={() => (drillFilters.drillPage = 1)}
       >
         <option value="all">All Months</option>
         {#each cohortDrilldown.availableMonths as m}
@@ -192,7 +194,7 @@
     totalItems={cohortDrilldown.filteredCustomers.length}
     pageSize={drillPageSize}
     itemLabel="buyers"
-    onPageChange={(p) => (drillPage = p)}
+    onPageChange={(p) => (drillFilters.drillPage = p)}
   />
 </div>
 

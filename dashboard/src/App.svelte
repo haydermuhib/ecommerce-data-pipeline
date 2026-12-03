@@ -10,6 +10,7 @@
   import LoginView from './lib/views/LoginView.svelte';
   import { queryDuckDB, resetDuckDB } from './lib/duckdb.js';
   import { clearSession, verifyStoredSession } from './lib/auth.js';
+  import { resetViewFilters } from './lib/filterStore.svelte.js';
   import { toDate } from './lib/format.js';
 
   const DEFAULT_METRICS = {
@@ -155,6 +156,7 @@
   async function handleLogout() {
     loadCounter += 1;
     clearSession();
+    resetViewFilters();
     session = null;
     activeTab = 'dashboard';
     metrics = { ...DEFAULT_METRICS };

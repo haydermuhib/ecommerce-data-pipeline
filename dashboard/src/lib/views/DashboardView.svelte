@@ -3,6 +3,7 @@
   import RevenueChart from '../components/RevenueChart.svelte';
   import HealthDonut from '../components/HealthDonut.svelte';
   import GrowthFunnelPanel from '../components/GrowthFunnelPanel.svelte';
+  import { viewFilters } from '../filterStore.svelte.js';
   import { formatCurrency, formatDate, toDate } from '../format.js';
 
   let {
@@ -14,7 +15,7 @@
     isDark = true,
   } = $props();
 
-  let selectedPeriod = $state('all');
+  let selectedPeriod = $derived(viewFilters.dashboard.selectedPeriod);
 
   function toIsoDate(val) {
     const d = toDate(val);
@@ -152,7 +153,7 @@
     <div class="toolbar-controls">
       <label class="filter-field" for="overview-period">
         <span class="filter-label">Period</span>
-        <select id="overview-period" class="filter-select" bind:value={selectedPeriod}>
+        <select id="overview-period" class="filter-select" bind:value={viewFilters.dashboard.selectedPeriod}>
           <option value="all">All Time</option>
           <option value="30d">Last 30 Days</option>
           <option value="60d">Last 60 Days</option>

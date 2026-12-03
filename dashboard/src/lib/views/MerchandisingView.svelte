@@ -4,14 +4,16 @@
   import Pagination from '../components/Pagination.svelte';
   import { readChartColors } from '../chartTheme.js';
   import { downloadCsv } from '../csv.js';
+  import { viewFilters } from '../filterStore.svelte.js';
   import { escapeHtml, formatAxisCurrency, formatCurrency, formatNumber } from '../format.js';
 
   let { products = [], isDark = true } = $props();
 
-  let selectedMonth = $state('all');
-  let sortBy = $state('gross_revenue');
-  let searchQuery = $state('');
-  let currentPage = $state(1);
+  const filters = viewFilters.merchandising;
+  let selectedMonth = $derived(filters.selectedMonth);
+  let sortBy = $derived(filters.sortBy);
+  let searchQuery = $derived(filters.searchQuery);
+  let currentPage = $derived(filters.currentPage);
   const pageSize = 15;
 
   function truncateLabel(text, maxLen = 18) {
@@ -270,8 +272,8 @@
         <select
           id="merch-month"
           class="filter-select"
-          bind:value={selectedMonth}
-          onchange={() => (currentPage = 1)}
+          bind:value={filters.selectedMonth}
+          onchange={() => (filters.currentPage = 1)}
         >
           <option value="all">All Months</option>
           {#each availableMonths as m}
@@ -285,8 +287,8 @@
         <select
           id="merch-sort"
           class="filter-select"
-          bind:value={sortBy}
-          onchange={() => (currentPage = 1)}
+          bind:value={filters.sortBy}
+          onchange={() => (filters.currentPage = 1)}
         >
           <option value="gross_revenue">Gross Revenue</option>
           <option value="gross_profit">Gross Profit</option>
@@ -351,8 +353,8 @@
           type="text"
           class="search-input"
           placeholder="Search product title or ID..."
-          bind:value={searchQuery}
-          oninput={() => (currentPage = 1)}
+          bind:value={filters.searchQuery}
+          oninput={() => (filters.currentPage = 1)}
         />
         <button type="button" class="export-btn" disabled={filteredProducts.length === 0} onclick={exportProductsCsv}>
           Export CSV
@@ -413,7 +415,7 @@
       totalItems={filteredProducts.length}
       {pageSize}
       itemLabel="SKUs"
-      onPageChange={(p) => (currentPage = p)}
+      onPageChange={(p) => (filters.currentPage = p)}
     />
   </div>
 </div>

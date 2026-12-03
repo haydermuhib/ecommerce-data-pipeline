@@ -3,6 +3,7 @@
   import Pagination from '../components/Pagination.svelte';
   import { readChartColors } from '../chartTheme.js';
   import { downloadCsv } from '../csv.js';
+  import { viewFilters } from '../filterStore.svelte.js';
   import { escapeHtml, formatAxisCurrency, formatCurrency, formatDate, formatNumber } from '../format.js';
 
   let { customers = [], isDark = true } = $props();
@@ -16,11 +17,12 @@
     Churned: 'down',
   };
 
-  let selectedCohort = $state('all');
-  let sortBy = $state('lifetime_spend');
-  let segmentFilter = $state('all');
-  let searchQuery = $state('');
-  let currentPage = $state(1);
+  const filters = viewFilters.customers;
+  let selectedCohort = $derived(filters.selectedCohort);
+  let sortBy = $derived(filters.sortBy);
+  let segmentFilter = $derived(filters.segmentFilter);
+  let searchQuery = $derived(filters.searchQuery);
+  let currentPage = $derived(filters.currentPage);
   const pageSize = 12;
 
   function formatRecency(val) {
@@ -238,8 +240,8 @@
         <select
           id="cust-cohort"
           class="filter-select"
-          bind:value={selectedCohort}
-          onchange={() => (currentPage = 1)}
+          bind:value={filters.selectedCohort}
+          onchange={() => (filters.currentPage = 1)}
         >
           <option value="all">All Cohorts</option>
           {#each availableCohorts as c}
@@ -253,8 +255,8 @@
         <select
           id="cust-sort"
           class="filter-select"
-          bind:value={sortBy}
-          onchange={() => (currentPage = 1)}
+          bind:value={filters.sortBy}
+          onchange={() => (filters.currentPage = 1)}
         >
           <option value="lifetime_spend">Lifetime Spend</option>
           <option value="lifetime_orders">Orders</option>
@@ -287,16 +289,16 @@
           type="text"
           class="search-input"
           placeholder="Search customer ID, email, or segment..."
-          bind:value={searchQuery}
-          oninput={() => (currentPage = 1)}
+          bind:value={filters.searchQuery}
+          oninput={() => (filters.currentPage = 1)}
         />
         <div class="status-pills">
           <button
             type="button"
             class="pill-btn {segmentFilter === 'all' ? 'active' : ''}"
             onclick={() => {
-              segmentFilter = 'all';
-              currentPage = 1;
+              filters.segmentFilter = 'all';
+              filters.currentPage = 1;
             }}
           >
             All ({cohortScopedCustomers.length})
@@ -306,8 +308,8 @@
               type="button"
               class="pill-btn {segmentFilter === seg ? 'active' : ''}"
               onclick={() => {
-                segmentFilter = seg;
-                currentPage = 1;
+                filters.segmentFilter = seg;
+                filters.currentPage = 1;
               }}
             >
               {seg} ({segmentCounts[seg] || 0})
@@ -378,7 +380,7 @@
       totalItems={filteredCustomers.length}
       {pageSize}
       itemLabel="customers"
-      onPageChange={(p) => (currentPage = p)}
+      onPageChange={(p) => (filters.currentPage = p)}
     />
   </div>
 </div>

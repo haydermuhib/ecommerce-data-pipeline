@@ -3,15 +3,17 @@
   import OrdersCharts from '../components/OrdersCharts.svelte';
   import Pagination from '../components/Pagination.svelte';
   import { downloadCsv } from '../csv.js';
+  import { viewFilters } from '../filterStore.svelte.js';
   import { formatCurrency, formatDate, formatNumber, toDate } from '../format.js';
 
   let { orders = [], isDark = true } = $props();
 
-  let selectedMonth = $state('all');
-  let selectedRegion = $state('all');
-  let statusFilter = $state('all');
-  let searchQuery = $state('');
-  let currentPage = $state(1);
+  const filters = viewFilters.orders;
+  let selectedMonth = $derived(filters.selectedMonth);
+  let selectedRegion = $derived(filters.selectedRegion);
+  let statusFilter = $derived(filters.statusFilter);
+  let searchQuery = $derived(filters.searchQuery);
+  let currentPage = $derived(filters.currentPage);
   const pageSize = 12;
 
   function formatRegionLabel(ord) {
@@ -159,8 +161,8 @@
         <select
           id="orders-month"
           class="filter-select"
-          bind:value={selectedMonth}
-          onchange={() => (currentPage = 1)}
+          bind:value={filters.selectedMonth}
+          onchange={() => (filters.currentPage = 1)}
         >
           <option value="all">All Months</option>
           {#each availableMonths as m}
@@ -174,8 +176,8 @@
         <select
           id="orders-region"
           class="filter-select"
-          bind:value={selectedRegion}
-          onchange={() => (currentPage = 1)}
+          bind:value={filters.selectedRegion}
+          onchange={() => (filters.currentPage = 1)}
         >
           <option value="all">All Regions</option>
           {#each availableRegions as reg}
@@ -229,8 +231,8 @@
           type="text"
           class="search-input"
           placeholder="Search order, customer ID, or email..."
-          bind:value={searchQuery}
-          oninput={() => (currentPage = 1)}
+          bind:value={filters.searchQuery}
+          oninput={() => (filters.currentPage = 1)}
         />
         <div class="status-pills">
           {#each [['all', 'All'], ['paid', 'Paid'], ['partially_refunded', 'Partial'], ['refunded', 'Refunded']] as [val, label]}
@@ -238,8 +240,8 @@
               type="button"
               class="pill-btn {statusFilter === val ? 'active' : ''}"
               onclick={() => {
-                statusFilter = val;
-                currentPage = 1;
+                filters.statusFilter = val;
+                filters.currentPage = 1;
               }}
             >
               {label}
@@ -300,7 +302,7 @@
       totalItems={scopedOrders.length}
       {pageSize}
       itemLabel="orders"
-      onPageChange={(p) => (currentPage = p)}
+      onPageChange={(p) => (filters.currentPage = p)}
     />
   </div>
 </div>

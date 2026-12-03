@@ -3,14 +3,16 @@
   import FulfillmentCharts from '../components/FulfillmentCharts.svelte';
   import Pagination from '../components/Pagination.svelte';
   import { downloadCsv } from '../csv.js';
+  import { viewFilters } from '../filterStore.svelte.js';
   import { formatCurrency, formatNumber } from '../format.js';
 
   let { fulfillmentSla = [], regionalSales = [], isDark = true } = $props();
 
-  let selectedMonth = $state('all');
-  let sortBy = $state('gross_revenue');
-  let searchQuery = $state('');
-  let currentPage = $state(1);
+  const filters = viewFilters.fulfillment;
+  let selectedMonth = $derived(filters.selectedMonth);
+  let sortBy = $derived(filters.sortBy);
+  let searchQuery = $derived(filters.searchQuery);
+  let currentPage = $derived(filters.currentPage);
   const pageSize = 15;
 
   function formatTransitDays(val) {
@@ -268,8 +270,8 @@
         <select
           id="fulfillment-month"
           class="filter-select"
-          bind:value={selectedMonth}
-          onchange={() => (currentPage = 1)}
+          bind:value={filters.selectedMonth}
+          onchange={() => (filters.currentPage = 1)}
         >
           <option value="all">All Months</option>
           {#each availableMonths as m}
@@ -325,13 +327,13 @@
           type="text"
           class="search-input"
           placeholder="Search state or code..."
-          bind:value={searchQuery}
-          oninput={() => (currentPage = 1)}
+          bind:value={filters.searchQuery}
+          oninput={() => (filters.currentPage = 1)}
         />
         <select
           class="filter-select"
-          bind:value={sortBy}
-          onchange={() => (currentPage = 1)}
+          bind:value={filters.sortBy}
+          onchange={() => (filters.currentPage = 1)}
         >
           <option value="gross_revenue">Sort by Revenue</option>
           <option value="total_orders">Sort by Orders</option>
@@ -391,7 +393,7 @@
       totalItems={filteredRegions.length}
       {pageSize}
       itemLabel="regions"
-      onPageChange={(p) => (currentPage = p)}
+      onPageChange={(p) => (filters.currentPage = p)}
     />
   </div>
 </div>

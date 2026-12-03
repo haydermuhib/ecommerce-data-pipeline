@@ -2,13 +2,15 @@
   import EChart from '../components/EChart.svelte';
   import CohortDrilldown from '../components/CohortDrilldown.svelte';
   import { readChartColors } from '../chartTheme.js';
+  import { viewFilters } from '../filterStore.svelte.js';
   import { escapeHtml } from '../format.js';
 
   let { cohortData = [], orders = [], role = 'viewer', isDark = true } = $props();
 
-  let metricMode = $state('rate');
-  let windowFilter = $state('all');
-  let selectedCohort = $state('');
+  const filters = viewFilters.cohort;
+  let metricMode = $derived(filters.metricMode);
+  let windowFilter = $derived(filters.windowFilter);
+  let selectedCohort = $derived(filters.selectedCohort);
 
   const canDrillDown = $derived((role === 'analyst' || role === 'admin') && orders.length > 0);
 
@@ -152,7 +154,12 @@
     if (!Array.isArray(val)) return;
     const cIdx = val[1];
     const cohort = cohortSummary.cohorts[cIdx];
-    if (cohort) selectedCohort = cohort;
+    if (cohort) {
+      if (filters.selectedCohort !== cohort) {
+        viewFilters.cohortDrilldown.drillPage = 1;
+      }
+      filters.selectedCohort = cohort;
+    }
   }
 </script>
 
@@ -166,7 +173,7 @@
     <div class="toolbar-controls">
       <label class="filter-field" for="cohort-metric">
         <span class="filter-label">Metric</span>
-        <select id="cohort-metric" class="filter-select" bind:value={metricMode}>
+        <select id="cohort-metric" class="filter-select" bind:value={filters.metricMode}>
           <option value="rate">Retention %</option>
           <option value="active">Active Buyers</option>
         </select>
@@ -174,7 +181,7 @@
 
       <label class="filter-field" for="cohort-window">
         <span class="filter-label">Window</span>
-        <select id="cohort-window" class="filter-select" bind:value={windowFilter}>
+        <select id="cohort-window" class="filter-select" bind:value={filters.windowFilter}>
           <option value="all">All Cohorts</option>
           <option value="6m">Last 6 Cohorts</option>
         </select>
@@ -189,7 +196,7 @@
   {/if}
 
   {#if canDrillDown && selectedCohort}
-    <CohortDrilldown {selectedCohort} {orders} onClose={() => (selectedCohort = '')} />
+    <CohortDrilldown {selectedCohort} {orders} onClose={() => (filters.selectedCohort = '')} />
   {/if}
 </div>
 
